@@ -68,6 +68,7 @@ public final class CardEngine {
 
     /** The task changer just opened: forget the last time, and play the opening if asked. */
     public void newSession(long now, boolean open) {
+        envLogged = false;
         openStart = open ? now : -1;
         sessionStart = now;
         overlaySeen = false;
@@ -164,10 +165,55 @@ public final class CardEngine {
             whole.postTranslate(c.cx, c.cy);
         }
         apply(target, whole, res, density);
-        if (trace && replace) traceCorners(c);
+        if (trace && replace) {
+            traceCorners(c);
+            if (!envLogged) {
+                envLogged = true;
+                traceEnv(c.v);
+            }
+        }
     }
 
     private final float[] corners = new float[8];
+    private boolean envLogged;
+
+    /** Once: who could be clipping a card (parents' draw overrides, clip flags, layers). */
+    private static void traceEnv(View card) {
+        StringBuilder sb = new StringBuilder("cube env");
+        View x = card;
+        for (int i = 0; i < 5 && x != null; i++) {
+            sb.append(" | ").append(x.getClass().getName());
+            for (Class<?> k = x.getClass(); k != null && k != View.class && k != ViewGroup.class
+                    && !k.getName().startsWith("android."); k = k.getSuperclass()) {
+                for (java.lang.reflect.Method m : k.getDeclaredMethods()) {
+                    String n = m.getName();
+                    if (n.equals("drawChild") || n.equals("dispatchDraw") || n.equals("draw") || n.equals("onDraw"))
+                        sb.append(' ').append(k.getSimpleName()).append('.').append(n);
+                }
+            }
+            sb.append(" layer").append(x.getLayerType())
+                    .append(" outlineClip").append(x.getClipToOutline())
+                    .append(" clipB").append(x.getClipBounds());
+            if (x instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) x;
+                sb.append(" clipCh").append(g.getClipChildren()).append(" clipPad").append(g.getClipToPadding());
+            }
+            x = x.getParent() instanceof View ? (View) x.getParent() : null;
+        }
+        if (card instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) card;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View ch = g.getChildAt(i);
+                sb.append(" || child ").append(ch.getClass().getName()).append(' ')
+                        .append(ch.getLeft()).append(',').append(ch.getTop()).append(' ')
+                        .append(ch.getWidth()).append('x').append(ch.getHeight())
+                        .append(" layer").append(ch.getLayerType())
+                        .append(" outlineClip").append(ch.getClipToOutline())
+                        .append(" clipB").append(ch.getClipBounds());
+            }
+        }
+        android.util.Log.i("TaskFx", sb.toString());
+    }
 
     /** Where the card's corners really land (left/top · animation matrix · own transform). */
     private void traceCorners(Card c) {
