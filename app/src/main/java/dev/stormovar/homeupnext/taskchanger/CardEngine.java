@@ -27,6 +27,9 @@ import java.util.WeakHashMap;
 public final class CardEngine {
 
     /** Says which direct children of the container are cards. */
+    /** Logs every card's geometry each frame to logcat (tag TaskFx), for the debug option. */
+    public static volatile boolean trace;
+
     public interface CardTest {
         boolean isCard(View child);
     }
@@ -163,6 +166,21 @@ public final class CardEngine {
         float ref = vertical ? container.getScrollY() + container.getHeight() / 2f
                 : container.getScrollX() + container.getWidth() / 2f;
         for (Card c : cards) c.p = ((vertical ? c.cy : c.cx) - ref) / step;
+
+        if (trace) {
+            StringBuilder sb = new StringBuilder(96 + cards.size() * 90);
+            sb.append("f ").append(System.nanoTime() / 1_000_000 % 100_000)
+                    .append(" scroll ").append(container.getScrollX()).append(',').append(container.getScrollY())
+                    .append(" step ").append(Math.round(step)).append(vertical ? " V" : " H");
+            for (Card c : cards) {
+                View v = c.v;
+                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d tx%.0f ty%.0f s%.2f r%.1f ry%.1f a%.2f z%.1f cx%.0f p%.2f",
+                        container.indexOfChild(v), Integer.toHexString(System.identityHashCode(v) & 0xfff),
+                        v.getLeft(), v.getTop(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
+                        v.getRotation(), v.getRotationY(), v.getAlpha(), v.getZ(), c.cx, c.p));
+            }
+            android.util.Log.d("TaskFx", sb.toString());
+        }
 
         // Swipe speed in cards per second (+ = cards moving right or down), smoothed.
         float scroll = vertical ? container.getScrollY() : container.getScrollX();

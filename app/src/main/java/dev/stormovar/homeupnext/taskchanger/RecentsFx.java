@@ -126,6 +126,7 @@ final class RecentsFx implements ViewTreeObserver.OnPreDrawListener {
             if (engine.hasTouched()) engine.resetAll();
             return;
         }
+        CardEngine.trace = cfg.debug;
         boolean animating = engine.frame(c, this::isCard, cfg, now, root.getResources().getDisplayMetrics().density);
         if (animating) c.postInvalidateOnAnimation();
         if (reportNext && engine.cardCount() > 0) {

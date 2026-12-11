@@ -93,7 +93,7 @@ public class SettingsActivity extends Activity {
         List<View> home = new ArrayList<>();
         home.add(statusRow());
         home.add(switchRow("Debug log", "Writes what the task changer looks like to the Vector log each time it opens "
-                + "(prefix TaskFx:)", Config.DEBUG, false));
+                + "(prefix TaskFx:), and every card's position each frame to logcat (tag TaskFx)", Config.DEBUG, false));
         box.addView(group(home));
 
         box.addView(resetButton(), lp(-1, dp(64), 28));
