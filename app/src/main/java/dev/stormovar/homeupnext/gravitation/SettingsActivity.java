@@ -165,7 +165,8 @@ public class SettingsActivity extends Activity implements SensorEventListener {
         chip.setPadding(dp(14), dp(8), dp(14), dp(8));
         chip.setBackground(M3.rounded(col.tertiaryContainer, dp(50)));
         h.addView(chip, new LinearLayout.LayoutParams(-2, -2));
-        TextView title = M3.text(this, "Gravi-\ntation", 52, 800, col.onSurface);
+        TextView title = M3.text(this, "Gravitation", 46, 800, col.onSurface);
+        title.setSingleLine(true);
         title.setLetterSpacing(-0.03f);
         title.setLineSpacing(0, 0.92f);
         title.setPadding(0, dp(18), 0, 0);
@@ -188,7 +189,7 @@ public class SettingsActivity extends Activity implements SensorEventListener {
 
     private View buildPreview() {
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackground(M3.rounded(0xFF101014, dp(40)));
+        frame.setBackground(M3.rounded(col.surfaceContainerHighest, dp(40)));
         frame.setClipToOutline(true);
 
         preview = new PreviewView(this);
