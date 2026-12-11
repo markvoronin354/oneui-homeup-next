@@ -1,0 +1,540 @@
+package dev.stormovar.homeupnext.taskchanger;
+
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Matrix;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
+import android.view.View;
+import android.view.ViewGroup;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+/**
+ * Applies the styles to the cards of one task changer, once per frame. Shared by the hook (on One
+ * UI Home's real cards) and the settings preview (on drawn ones), so both look the same.
+ *
+ * It never touches the properties One UI animates (translation, scale, rotation, alpha). The style
+ * goes into each card's animation matrix and the colours into its render effect: two extra layers
+ * the system composes on top, which One UI doesn't use, so nothing fights over them and switching
+ * off restores the card exactly.
+ */
+public final class CardEngine {
+
+    /** Says which direct children of the container are cards. */
+    /** One UI's gesture layer, drawn over the real list while Recents opens from an app. */
+    static volatile java.lang.ref.WeakReference<View> gestureLayer = new java.lang.ref.WeakReference<>(null);
+    private long sessionStart, overlayGoneAt = -1;
+    private boolean overlaySeen;
+    private float strength = 1f;
+
+    /** Logs every card's geometry each frame to logcat (tag TaskFx), for the debug option. */
+    public static volatile boolean trace;
+
+    public interface CardTest {
+        boolean isCard(View child);
+    }
+
+    private static final class Applied {
+        final Matrix matrix = new Matrix();
+        boolean hasMatrix;
+        long effectKey = Long.MIN_VALUE;
+    }
+
+    private final Map<View, Applied> touched = new WeakHashMap<>();
+    private final Fx.Result res = new Fx.Result();
+    private final Matrix anim = new Matrix(), whole = new Matrix(), viewMat = new Matrix();
+    private final float[] pt = new float[2];
+    private long openStart = -1;
+    private final Fx.Motion motion = new Fx.Motion();
+    private final Fx.Sway sway = new Fx.Sway();
+    private float vel, lastMidP;
+    private View lastMid;
+    private long lastNs;
+    private boolean haveOrientation;
+    private int sessionFrames;
+    private final Map<View, Long> firstSeen = new WeakHashMap<>(), openAt = new WeakHashMap<>();
+    private final Map<View, View> iconOwner = new WeakHashMap<>();
+    private static final float FADE_IN_MS = 160f;
+    private final Matrix own = new Matrix(), ownInv = new Matrix();
+    private int lastCards;
+    private boolean lastVertical;
+    private float lastStep;
+
+    /** The task changer just opened: forget the last time, and play the opening if asked. */
+    public void newSession(long now, boolean open) {
+        openStart = open ? now : -1;
+        sessionStart = now;
+        overlaySeen = false;
+        overlayGoneAt = -1;
+        openAt.clear();
+        firstSeen.clear();
+        iconOwner.clear();
+        haveOrientation = false;
+        sessionFrames = 0;
+        vel = 0;
+        lastNs = 0;
+        lastMid = null;
+        sway.reset();
+    }
+
+    /** Plays the opening again (preview). */
+    public void startOpen(long now) {
+        newSession(now, true);
+    }
+
+    /** Fractional rank of position {@code x} among sorted positions {@code a[0..m)}. */
+    private static float rankAt(float[] a, int m, float x, float size) {
+        if (m == 1) return (x - a[0]) / size;
+        // Past either end, count in at least 0.6 card per card: in a stack the end gap can be a
+        // tenth of a card, and a card One UI is still sliding in from outside the list would
+        // otherwise read as several cards away and get a big tilt for a moment.
+        float floor = size * 0.6f;
+        if (x <= a[0]) return (x - a[0]) / Math.max(a[1] - a[0], floor);
+        if (x >= a[m - 1]) return (m - 1) + (x - a[m - 1]) / Math.max(a[m - 1] - a[m - 2], floor);
+        int lo = 0, hi = m - 1;
+        while (hi - lo > 1) {
+            int mid = (lo + hi) >>> 1;
+            if (a[mid] <= x) lo = mid;
+            else hi = mid;
+        }
+        float g = a[hi] - a[lo];
+        return lo + (g <= 0.5f ? 0f : (x - a[lo]) / g);
+    }
+
+    private final float[] vals = new float[9];
+    private static final float[] IDENT = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
+    private void styleCard(Card c, View target, Config cfg, float step, boolean vertical, float density) {
+        float along = vertical ? c.h : c.w, across = vertical ? c.w : c.h;
+        motion.index = c.index;
+        motion.vel = vel;
+        motion.sway = sway.angle;
+        motion.close = c.push;
+        motion.offset = c.offset;
+        motion.hasOffset = true;
+        Fx.transform(cfg, c.p, along, across, step, vertical, c.e, motion, res);
+        res.alpha *= c.fade;
+        // Far cards fade out before One UI recycles them at the edge (styles like Cube still
+        // draw them on screen, and they vanished in one frame when One UI dropped them).
+        float ap = Math.abs(c.p);
+        if (ap > 2.6f) res.alpha *= Math.max(0f, 1f - (ap - 2.6f) / 0.7f);
+        if (strength < 1f) {
+            // Ease the style in: blend from untouched toward the full style.
+            float t = strength;
+            res.matrix.getValues(vals);
+            for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * t;
+            res.matrix.setValues(vals);
+            res.alpha = 1f + (res.alpha - 1f) * t;
+            res.brightness = 1f + (res.brightness - 1f) * t;
+            res.saturation = 1f + (res.saturation - 1f) * t;
+            res.blurPx *= t;
+        }
+        // Card-centred transform -> the container's coordinates.
+        whole.set(res.matrix);
+        whole.preTranslate(-c.cx, -c.cy);
+        whole.postTranslate(c.cx, c.cy);
+        apply(target, whole, res, density);
+    }
+
+    public boolean opening(Config cfg, long now) {
+        return openStart >= 0 && now - openStart < Fx.openTotalMs(cfg, Math.max(lastCards, 1)) + 32;
+    }
+
+    public int cardCount() {
+        return lastCards;
+    }
+
+    public boolean vertical() {
+        return lastVertical;
+    }
+
+    public float step() {
+        return lastStep;
+    }
+
+    private static final class Card {
+        View v;
+        float cx, cy, w, h; // centre in the container's content coordinates, visual size
+        float p;
+        float push;         // the card's own translation across the list (swipe to close)
+        float offset;       // distance from the middle along the list, px
+        float e = 1f, fade = 1f;
+        int index;
+    }
+
+    private final List<Card> cards = new ArrayList<>();
+    private final List<Card> pool = new ArrayList<>();
+
+    private Card card(int i) {
+        while (pool.size() <= i) pool.add(new Card());
+        return pool.get(i);
+    }
+
+    private void measure(View v, Card c) {
+        pt[0] = v.getWidth() / 2f;
+        pt[1] = v.getHeight() / 2f;
+        v.getMatrix().mapPoints(pt);
+        c.v = v;
+        c.cx = v.getLeft() + pt[0];
+        c.cy = v.getTop() + pt[1];
+        c.w = v.getWidth() * Math.abs(v.getScaleX());
+        c.h = v.getHeight() * Math.abs(v.getScaleY());
+        c.push = 0f;
+    }
+
+    /**
+     * One frame. {@code density} converts the blur setting (dp) to pixels.
+     *
+     * @return true while something is still animating on its own (the opening), so the caller
+     * keeps frames coming
+     */
+    public boolean frame(ViewGroup container, CardTest test, Config cfg, long now, float density) {
+        cards.clear();
+        int n = container.getChildCount();
+        List<View> others = null;
+        for (int i = 0; i < n; i++) {
+            View ch = container.getChildAt(i);
+            if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
+            if (test.isCard(ch)) {
+                Card c = card(cards.size());
+                measure(ch, c);
+                c.index = cards.size();
+                cards.add(c);
+            } else if (cfg.satellites) {
+                if (others == null) others = new ArrayList<>();
+                others.add(ch);
+            }
+        }
+        lastCards = cards.size();
+        if (cards.isEmpty() || !cfg.enabled) {
+            resetAll();
+            return false;
+        }
+
+        // Which way the list runs: decided once per opening, from the first frame with two or
+        // more cards. Deciding every frame flipped it when a card was dragged up to close it in
+        // Home Up's Tilt stack (cards only a quarter card apart sideways), and every card jumped.
+        if (!haveOrientation && cards.size() > 1) {
+            float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+            for (Card c : cards) {
+                minX = Math.min(minX, c.cx);
+                maxX = Math.max(maxX, c.cx);
+                minY = Math.min(minY, c.cy);
+                maxY = Math.max(maxY, c.cy);
+            }
+            lastVertical = (maxY - minY) > (maxX - minX);
+            haveOrientation = true;
+        }
+        boolean vertical = lastVertical;
+
+        // Swipe to close: a card pushed across the list (up, or sideways in a vertical list),
+        // measured against the median so a layout that offsets every card doesn't count.
+        float[] push = new float[cards.size()];
+        for (int i = 0; i < push.length; i++) {
+            View v = cards.get(i).v;
+            push[i] = vertical ? v.getTranslationX() : v.getTranslationY();
+        }
+        float[] sortedPush = push.clone();
+        Arrays.sort(sortedPush);
+        float median = sortedPush.length >= 3 ? sortedPush[sortedPush.length / 2] : 0f;
+        for (int i = 0; i < push.length; i++) {
+            float off = push[i] - median;
+            Card c = cards.get(i);
+            float across = vertical ? c.w : c.h;
+            // Horizontal lists close upward; vertical ones either way.
+            float amount = vertical ? Math.abs(off) : -off;
+            c.push = amount > 0f ? Math.min(1f, amount / Math.max(1f, across * 0.9f)) : 0f;
+        }
+
+        // Each card's place in the list, in cards from the middle, continuous while scrolling.
+        // Cards are numbered in layout order (where One UI lays them out, before its own
+        // animations move them), so a card's number never changes while Home Up slides cards over
+        // each other: in the Tilt stack opening the front card slides in across a pile of cards
+        // still stacked on one spot, and ranking by where cards were drawn made it jump three
+        // places in one frame. The middle of the screen is then placed among the cards' drawn
+        // positions, made increasing in layout order (each at least a little past the one
+        // before), so it moves smoothly with scrolling and with One UI's animations. A card being
+        // pushed away to close is left out and placed by its own position.
+        Card first = cards.get(0);
+        float size = Math.max(1f, vertical ? first.h : first.w);
+        List<Card> order = new ArrayList<>(cards.size());
+        for (Card c : cards) if (c.push < 0.05f) order.add(c);
+        if (order.isEmpty()) order.add(first);
+        final boolean vert = vertical;
+        order.sort((x, y) -> {
+            float lx = vert ? x.v.getTop() + x.v.getHeight() / 2f : x.v.getLeft() + x.v.getWidth() / 2f;
+            float ly = vert ? y.v.getTop() + y.v.getHeight() / 2f : y.v.getLeft() + y.v.getWidth() / 2f;
+            return lx != ly ? Float.compare(lx, ly) : Integer.compare(x.index, y.index);
+        });
+        int m = order.size();
+        float[] axis = new float[m];
+        float minGap = size * 0.05f;
+        for (int j = 0; j < m; j++) {
+            Card c = order.get(j);
+            float pos = vertical ? c.cy : c.cx;
+            axis[j] = j == 0 ? pos : Math.max(pos, axis[j - 1] + minGap);
+        }
+        float ref = vertical ? container.getScrollY() + container.getHeight() / 2f
+                : container.getScrollX() + container.getWidth() / 2f;
+        float refRank = rankAt(axis, m, ref, size);
+        // While Home Up's opening still has cards faded in a pile, their drawn positions say
+        // little about order, and ranking against the pile held the front card at 1.4 cards off
+        // centre. Blend from plain distance / card size toward the rank as the cards fade in.
+        float minAlpha = 1f;
+        for (Card c : order) minAlpha = Math.min(minAlpha, c.v.getAlpha()); // not a card being closed
+        float w = Math.max(0f, Math.min(1f, (minAlpha - 0.25f) / 0.65f));
+        w = w * w * (3f - 2f * w);
+        for (Card c : cards) {
+            float pos = vertical ? c.cy : c.cx;
+            int j = order.indexOf(c);
+            float ranked = (j >= 0 ? j : rankAt(axis, m, pos, size)) - refRank;
+            float plain = (pos - ref) / size;
+            c.p = w >= 1f ? ranked : plain + (ranked - plain) * w;
+            c.offset = pos - ref;
+        }
+        // A nominal spacing, for the status line and styles that need a size.
+        float step = m > 1 ? Math.max((axis[m - 1] - axis[0]) / (m - 1), size * 0.15f) : size;
+        lastStep = step;
+
+        if (trace) {
+            StringBuilder sb = new StringBuilder(96 + cards.size() * 90);
+            sb.append("f ").append(System.nanoTime() / 1_000_000 % 100_000)
+                    .append(" scroll ").append(container.getScrollX()).append(',').append(container.getScrollY())
+                    .append(" step ").append(Math.round(step)).append(vertical ? " V" : " H");
+            for (Card c : cards) {
+                View v = c.v;
+                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d tx%.0f ty%.0f s%.2f r%.1f a%.2f cx%.0f p%.2f",
+                        container.indexOfChild(v), Integer.toHexString(System.identityHashCode(v) & 0xfff),
+                        v.getLeft(), v.getTop(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
+                        v.getRotation(), v.getAlpha(), c.cx, c.p));
+            }
+            android.util.Log.i("TaskFx", sb.toString()); // One UI Home drops debug-level lines
+        }
+
+        // Swipe speed in cards per second (+ = cards moving right or down), from the card nearest
+        // the middle, followed from frame to frame. Smoothed.
+        Card mid = cards.get(0);
+        for (Card c : cards) if (Math.abs(c.p) < Math.abs(mid.p)) mid = c;
+        long ns = System.nanoTime();
+        if (lastNs != 0 && mid.v == lastMid) {
+            float dt = (ns - lastNs) / 1e9f;
+            if (dt > 0f && dt < 0.1f) {
+                float dp = mid.p - lastMidP;
+                float inst = Math.abs(dp) > 0.8f ? vel : dp / dt;
+                vel += (inst - vel) * Math.min(1f, dt * 16f);
+                if (dp == 0f && Math.abs(vel) < 0.02f) vel = 0f;
+                if (cfg.sway) sway.step(vel, dt, cfg.intensity);
+            }
+        } else if (lastNs != 0) {
+            // The middle card changed: keep the speed, step the sway.
+            float dt = (ns - lastNs) / 1e9f;
+            if (cfg.sway && dt > 0f && dt < 0.1f) sway.step(vel, dt, cfg.intensity);
+        }
+        lastNs = ns;
+        lastMid = mid.v;
+        lastMidP = mid.p;
+        if (!cfg.sway) sway.reset();
+
+        // Opening. Each card starts its own animation when One UI first shows it (the card in the
+        // middle only appears once One UI has finished turning the app's window into it), at the
+        // earliest its staggered slot; the middle card is left alone so that hand-off stays clean.
+        boolean opening = openStart >= 0;
+        if (opening && now - openStart > Fx.openTotalMs(cfg, 8) + 900) {
+            openStart = -1;
+            opening = false;
+        }
+        boolean stillOpening = false;
+        // Opening from an app: One UI's gesture layer covers the list, unstyled. Hold the style
+        // back while it's there and ease it in over 220 ms once it goes, instead of all at once.
+        View gl = gestureLayer.get();
+        boolean overlay = now - sessionStart < 2000 && gl != null && gl.isAttachedToWindow()
+                && gl.isShown() && gl.getAlpha() > 0.01f;
+        if (overlay) {
+            overlaySeen = true;
+            strength = 0f;
+            stillOpening = true;
+        } else if (overlaySeen) {
+            if (overlayGoneAt < 0) overlayGoneAt = now;
+            float t = Math.min(1f, (now - overlayGoneAt) / 220f);
+            strength = t * t * (3f - 2f * t);
+            if (t < 1f) stillOpening = true;
+        } else {
+            strength = 1f;
+        }
+        // Cards (and their icons) One UI adds after the first frame fade in instead of popping.
+        boolean firstFrame = sessionFrames++ == 0;
+
+        for (Card c : cards) {
+            View v = c.v;
+            Long seen = firstSeen.get(v);
+            if (seen == null) {
+                seen = firstFrame ? Long.MIN_VALUE : now;
+                firstSeen.put(v, seen);
+            }
+            float e = 1f;
+            if (opening) {
+                Long start = openAt.get(v);
+                if (start == null && v.getAlpha() > 0.05f) {
+                    start = Math.abs(c.p) < 0.5f ? Long.MIN_VALUE
+                            : Math.max(now, openStart + openAt.size() * Fx.STAGGER_MS);
+                    openAt.put(v, start);
+                }
+                if (start == null) {
+                    e = 0f;
+                    stillOpening = true;
+                } else if (start != Long.MIN_VALUE) {
+                    e = Fx.openProgress(cfg, now - start, 0);
+                    if (now - start < Fx.openTotalMs(cfg, 0)) stillOpening = true;
+                }
+            }
+            float fade = seen == Long.MIN_VALUE ? 1f : Math.min(1f, (now - seen) / FADE_IN_MS);
+            if (fade < 1f) stillOpening = true;
+            c.e = e;
+            c.fade = fade;
+            styleCard(c, c.v, cfg, step, vertical, density);
+        }
+
+        // Icons and labels that sit on or just above a card move with it. Each one is tied to its
+        // card the first time it's seen (while the cards are still where One UI put them), so it
+        // can't jump to a neighbour mid-swipe.
+        if (others != null) {
+            for (View o : others) {
+                View ownerView = iconOwner.get(o);
+                Card owner = null;
+                if (ownerView != null) {
+                    for (Card c : cards) if (c.v == ownerView) owner = c;
+                }
+                if (owner == null) {
+                    owner = ownerOf(o, vertical);
+                    if (owner != null) iconOwner.put(o, owner.v);
+                }
+                if (owner == null) {
+                    reset(o);
+                    continue;
+                }
+                styleCard(owner, o, cfg, step, vertical, density);
+            }
+        }
+
+        // Views that were cards before but aren't now (dismissed, recycled).
+        if (touched.size() > cards.size() + (others == null ? 0 : others.size())) {
+            for (View v : new ArrayList<>(touched.keySet())) {
+                if (v.getParent() != container) reset(v);
+            }
+        }
+        return stillOpening || vel != 0f || !sway.settled();
+    }
+
+    private final Card probe = new Card();
+
+    private Card ownerOf(View o, boolean vertical) {
+        measure(o, probe);
+        Card best = null;
+        float bestD = Float.MAX_VALUE;
+        for (Card c : cards) {
+            // Small next to the card, centred over it along the list, and on it or just above it.
+            if (probe.w * probe.h > 0.35f * c.w * c.h) continue;
+            float alongD = vertical ? Math.abs(probe.cy - c.cy) : Math.abs(probe.cx - c.cx);
+            float alongHalf = (vertical ? c.h : c.w) / 2f;
+            if (alongD > alongHalf) continue;
+            if (vertical) {
+                float left = c.cx - c.w / 2f, right = c.cx + c.w / 2f;
+                if (probe.cx < left - c.w * 0.25f || probe.cx > right) continue;
+            } else {
+                float top = c.cy - c.h / 2f, bottom = c.cy + c.h / 2f;
+                if (probe.cy < top - c.h * 0.25f || probe.cy > bottom) continue;
+            }
+            if (alongD < bestD) {
+                bestD = alongD;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    private void apply(View v, Matrix inContainer, Fx.Result r, float density) {
+        Applied a = touched.get(v);
+        if (a == null) {
+            a = new Applied();
+            touched.put(v, a);
+        }
+        // The animation matrix works in the view's own frame, offset by its left/top.
+        viewMat.set(inContainer);
+        viewMat.preTranslate(v.getLeft(), v.getTop());
+        viewMat.postTranslate(-v.getLeft(), -v.getTop());
+        // RenderNode applies the animation matrix before the card's own transform (One UI's
+        // translation, scale and rotation, e.g. Home Up's Tilt stack or a card being swiped away),
+        // so conjugate by it: the style then lands on top of what One UI draws, around the card's
+        // real centre.
+        own.set(v.getMatrix());
+        if (!own.isIdentity() && own.invert(ownInv)) {
+            viewMat.preConcat(own);
+            viewMat.postConcat(ownInv);
+        }
+        if (viewMat.isIdentity()) {
+            if (a.hasMatrix) {
+                v.setAnimationMatrix(null);
+                a.hasMatrix = false;
+            }
+        } else if (!a.hasMatrix || !a.matrix.equals(viewMat)) {
+            a.matrix.set(viewMat);
+            anim.set(viewMat);
+            v.setAnimationMatrix(new Matrix(anim));
+            a.hasMatrix = true;
+        }
+
+        // Colours, quantised so a slow scroll doesn't rebuild the effect every frame.
+        int qb = Math.round(r.brightness * 64), qs = Math.round(r.saturation * 64),
+                qa = Math.round(r.alpha * 64), qr = Math.round(r.blurPx * density * 2);
+        long key = ((long) qb << 48) | ((long) qs << 32) | ((long) qa << 16) | (qr & 0xFFFF);
+        if (key == a.effectKey) return;
+        a.effectKey = key;
+        boolean plain = qb == 64 && qs == 64 && qa == 64 && qr == 0;
+        if (plain) {
+            v.setRenderEffect(null);
+            return;
+        }
+        RenderEffect fx = null;
+        if (qr > 0) {
+            float rad = qr / 2f;
+            fx = RenderEffect.createBlurEffect(rad, rad, Shader.TileMode.DECAL);
+        }
+        if (qb != 64 || qs != 64 || qa != 64) {
+            ColorMatrix cm = new ColorMatrix();
+            cm.setSaturation(qs / 64f);
+            float b = qb / 64f;
+            ColorMatrix dim = new ColorMatrix(new float[]{
+                    b, 0, 0, 0, 0,
+                    0, b, 0, 0, 0,
+                    0, 0, b, 0, 0,
+                    0, 0, 0, qa / 64f, 0});
+            cm.postConcat(dim);
+            ColorMatrixColorFilter f = new ColorMatrixColorFilter(cm);
+            fx = fx == null ? RenderEffect.createColorFilterEffect(f) : RenderEffect.createColorFilterEffect(f, fx);
+        }
+        v.setRenderEffect(fx);
+    }
+
+    public void reset(View v) {
+        Applied a = touched.remove(v);
+        if (a == null) return;
+        if (a.hasMatrix) v.setAnimationMatrix(null);
+        if (a.effectKey != Long.MIN_VALUE) v.setRenderEffect(null);
+    }
+
+    /** Puts every card back exactly as One UI left it. */
+    public void resetAll() {
+        for (View v : new ArrayList<>(touched.keySet())) reset(v);
+        touched.clear();
+    }
+
+    public boolean hasTouched() {
+        return !touched.isEmpty();
+    }
+}
