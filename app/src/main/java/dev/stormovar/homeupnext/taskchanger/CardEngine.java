@@ -351,9 +351,11 @@ public final class CardEngine {
             opening = false;
         }
         boolean stillOpening = false;
-        Card nearest = cards.get(0);
-        for (Card c : cards) if (Math.abs(c.p) < Math.abs(nearest.p)) nearest = c;
-        refSize = vertical ? nearest.h : nearest.w;
+        // Face size for the 3D cube: the cards' laid-out size, the same for every card and every
+        // frame (taking the nearest card's drawn size jumped 5% halfway through each swipe, when
+        // the nearest card changed and One UI draws neighbours a little bigger).
+        refSize = 0f;
+        for (Card c : cards) refSize = Math.max(refSize, vertical ? c.v.getHeight() : c.v.getWidth());
         // Opening from an app: One UI's gesture layer covers the list, unstyled. Hold the style
         // back while it's there and ease it in over 220 ms once it goes, instead of all at once.
         View gl = gestureLayer.get();
@@ -424,6 +426,11 @@ public final class CardEngine {
                 }
                 styleCard(owner, o, cfg, step, vertical, density);
             }
+        }
+
+        // Pre-hidden views this frame didn't style (not a card or icon, e.g. Clear all): show.
+        for (Map.Entry<View, Applied> en : new ArrayList<>(touched.entrySet())) {
+            if (en.getValue().effectKey == Long.MIN_VALUE + 1) reset(en.getKey());
         }
 
         // Views that were cards before but aren't now (dismissed, recycled).
@@ -523,6 +530,21 @@ public final class CardEngine {
             fx = fx == null ? RenderEffect.createColorFilterEffect(f) : RenderEffect.createColorFilterEffect(f, fx);
         }
         v.setRenderEffect(fx);
+    }
+
+    /**
+     * A card One UI just added: hide it until the next frame styles it. One UI can add a card
+     * after this frame's styling already ran, and it was drawn unstyled for one frame (a grey
+     * slab at the screen edge in 3D cube).
+     */
+    public void preHide(View v) {
+        if (touched.containsKey(v)) return;
+        Applied a = new Applied();
+        a.effectKey = Long.MIN_VALUE + 1; // matches no real effect, so the next frame replaces it
+        touched.put(v, a);
+        ColorMatrix cm = new ColorMatrix();
+        cm.setScale(1, 1, 1, 0);
+        v.setRenderEffect(RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm)));
     }
 
     public void reset(View v) {

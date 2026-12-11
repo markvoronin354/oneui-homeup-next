@@ -383,7 +383,10 @@ public final class Fx {
                 float face = mo.refSize > 0f ? mo.refSize : w;
                 if (face != w) m.postScale(face / w, face / w);
                 float back = (float) Math.sin(Math.abs(u) * Math.PI) * face * 0.28f * Math.min(k, 1.5f);
-                cubeFace(m, u * 90f, face, back, natural, dist);
+                // One camera for every face (from the face size, not each card's own size), or
+                // the two faces get different perspective and their shared edge splits.
+                float camDist = Math.max(face, h * face / w) * 3.2f;
+                cubeFace(m, u * 90f, face, back, natural, camDist);
                 shade = 0.35f + 0.65f * (float) Math.cos(Math.toRadians(u * 90f));
                 break;
             }

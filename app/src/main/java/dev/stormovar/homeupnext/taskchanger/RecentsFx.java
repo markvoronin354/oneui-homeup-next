@@ -198,8 +198,42 @@ final class RecentsFx implements ViewTreeObserver.OnPreDrawListener {
             CardEngine.gestureLayer = new java.lang.ref.WeakReference<>(g);
             return null;
         }
+        watchAdds(g);
         report(g, true);
         return g;
+    }
+
+    /** Pre-hides cards One UI adds to the list (see {@link CardEngine#preHide}). */
+    private final class AddWatcher implements ViewGroup.OnHierarchyChangeListener {
+        final ViewGroup.OnHierarchyChangeListener inner;
+
+        AddWatcher(ViewGroup.OnHierarchyChangeListener inner) {
+            this.inner = inner;
+        }
+
+        @Override
+        public void onChildViewAdded(View parent, View child) {
+            if (inner != null) inner.onChildViewAdded(parent, child);
+            try {
+                if (shown && cfg.active() && parent == container) engine.preHide(child);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @Override
+        public void onChildViewRemoved(View parent, View child) {
+            if (inner != null) inner.onChildViewRemoved(parent, child);
+        }
+    }
+
+    private void watchAdds(ViewGroup g) {
+        try {
+            Object old = de.robv.android.xposed.XposedHelpers.getObjectField(g, "mOnHierarchyChangeListener");
+            if (old instanceof AddWatcher) return;
+            g.setOnHierarchyChangeListener(new AddWatcher((ViewGroup.OnHierarchyChangeListener) old));
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "can't watch card adds: " + t);
+        }
     }
 
     private void collect(View v, List<View> out, int depth) {
