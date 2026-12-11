@@ -155,6 +155,8 @@ public final class CardEngine {
             View v = c.v;
             whole.preTranslate(-v.getWidth() / 2f, -v.getHeight() / 2f);
             whole.postTranslate(c.cx, c.cy);
+            if ((exp & 8) != 0 && c.p < 0f) whole.preScale(-1f, 1f, v.getWidth() / 2f, 0f);
+            if ((exp & 16) != 0) v.setRotationY(c.p < 0f ? 30f : 0f);
             if (v.getMatrix().invert(own)) whole.preConcat(own);
             whole.preTranslate(-v.getLeft(), -v.getTop());
             if (strength < 1f) {
@@ -162,6 +164,13 @@ public final class CardEngine {
                 for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * strength;
                 whole.setValues(vals);
             }
+            if ((exp & 4) != 0) {
+                whole.getValues(vals);
+                float n = vals[8];
+                if (n != 0f) for (int i = 0; i < 9; i++) vals[i] /= n;
+                whole.setValues(vals);
+            }
+            if ((exp & 16) != 0 && c.p < 0f) whole.reset();
         } else {
             whole.preTranslate(-c.cx, -c.cy);
             whole.postTranslate(c.cx, c.cy);
@@ -178,7 +187,7 @@ public final class CardEngine {
 
     private final float[] corners = new float[8];
     private int overwrites;
-    /** Debug experiments, from adb: setprop debug.taskfx.exp N (1 no colour effects, 2 drop left cards 600 px). */
+    /** Debug experiments, from adb: setprop debug.taskfx.exp N (1 no colour effects, 2 drop left cards 600 px, 4 matrix scaled to m22 = 1, 8 left cards mirrored, 16 left cards: rotationY 30 instead of the matrix). */
     private static int exp;
 
     private static int readExp() {
