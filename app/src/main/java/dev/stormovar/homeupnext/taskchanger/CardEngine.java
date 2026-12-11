@@ -177,7 +177,6 @@ public final class CardEngine {
 
     private final float[] corners = new float[8];
     private int overwrites;
-    }
 
     /** Something else (One UI, a running view Animation) replaced the matrix we set. */
     private boolean overwritten(View v, Applied a) {
