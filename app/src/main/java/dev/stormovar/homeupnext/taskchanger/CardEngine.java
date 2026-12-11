@@ -111,7 +111,11 @@ public final class CardEngine {
     private static final float[] IDENT = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 
     private void styleCard(Card c, View target, Config cfg, float step, boolean vertical, float density) {
-        float along = vertical ? c.h : c.w, across = vertical ? c.w : c.h;
+        // The 3D cube draws each face itself and replaces One UI's own transform (its side-card
+        // scale and any 3D tilt), so it is computed on the card's untransformed size.
+        boolean replace = cfg.style == Fx.CUBE_3D && target == c.v;
+        float rw = replace ? c.v.getWidth() : c.w, rh = replace ? c.v.getHeight() : c.h;
+        float along = vertical ? rh : rw, across = vertical ? rw : rh;
         motion.index = c.index;
         motion.vel = vel;
         motion.sway = sway.angle;
@@ -129,9 +133,11 @@ public final class CardEngine {
         if (strength < 1f) {
             // Ease the style in: blend from untouched toward the full style.
             float t = strength;
-            res.matrix.getValues(vals);
-            for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * t;
-            res.matrix.setValues(vals);
+            if (!replace) {
+                res.matrix.getValues(vals);
+                for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * t;
+                res.matrix.setValues(vals);
+            }
             res.alpha = 1f + (res.alpha - 1f) * t;
             res.brightness = 1f + (res.brightness - 1f) * t;
             res.saturation = 1f + (res.saturation - 1f) * t;
@@ -139,8 +145,24 @@ public final class CardEngine {
         }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
-        whole.preTranslate(-c.cx, -c.cy);
-        whole.postTranslate(c.cx, c.cy);
+        if (replace) {
+            // Untransformed card (its own coordinates, centred) -> the style -> the container,
+            // then cancel One UI's transform, which RenderNode applies after ours:
+            // left/top · animation matrix · own transform.
+            View v = c.v;
+            whole.preTranslate(-v.getWidth() / 2f, -v.getHeight() / 2f);
+            whole.postTranslate(c.cx, c.cy);
+            if (v.getMatrix().invert(own)) whole.preConcat(own);
+            whole.preTranslate(-v.getLeft(), -v.getTop());
+            if (strength < 1f) {
+                whole.getValues(vals);
+                for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * strength;
+                whole.setValues(vals);
+            }
+        } else {
+            whole.preTranslate(-c.cx, -c.cy);
+            whole.postTranslate(c.cx, c.cy);
+        }
         apply(target, whole, res, density);
     }
 
@@ -311,10 +333,11 @@ public final class CardEngine {
                     .append(" step ").append(Math.round(step)).append(vertical ? " V" : " H");
             for (Card c : cards) {
                 View v = c.v;
-                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d %dx%d tx%.0f ty%.0f s%.2f r%.1f a%.2f cx%.0f p%.2f",
+                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d %dx%d tx%.0f ty%.0f s%.2f r%.1f rx%.1f ry%.1f cd%.0f pv%.0f,%.0f a%.2f cx%.0f p%.2f",
                         container.indexOfChild(v), Integer.toHexString(System.identityHashCode(v) & 0xfff),
                         v.getLeft(), v.getTop(), v.getWidth(), v.getHeight(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
-                        v.getRotation(), v.getAlpha(), c.cx, c.p));
+                        v.getRotation(), v.getRotationX(), v.getRotationY(), v.getCameraDistance(),
+                        v.getPivotX(), v.getPivotY(), v.getAlpha(), c.cx, c.p));
             }
             android.util.Log.i("TaskFx", sb.toString()); // One UI Home drops debug-level lines
         }
