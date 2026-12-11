@@ -88,7 +88,7 @@ final class PreviewPager extends FrameLayout {
         super.onSizeChanged(w, h, ow, oh);
         int size = Math.round(46 * density);
         float cellW = (w - 16 * density) / COLS;
-        float top = 28 * density, gridH = h - top - 40 * density;
+        float top = 70 * density, gridH = h - top - 16 * density;   // top clears the replay button
         float cellH = gridH / ROWS;
         for (int p = 0; p < PAGES; p++) {
             List<View> list = icons.get(p);
