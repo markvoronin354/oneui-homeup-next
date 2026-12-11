@@ -58,7 +58,8 @@ final class PreviewPager extends FrameLayout {
             for (int i = 0; i < ICON_COUNTS[p]; i++) {
                 View v = new View(c);
                 v.setBackground(rounded(COLORS[(i * 5 + p * 3) % COLORS.length], 13 * density));
-                page.addView(v);
+                int size = Math.round(46 * density);
+                page.addView(v, new LayoutParams(size, size));
                 list.add(v);
             }
             addView(page, new LayoutParams(-1, -1));
@@ -101,7 +102,12 @@ final class PreviewPager extends FrameLayout {
         }
         restore();
         for (int p = 0; p < PAGES; p++) contexts[p] = null;
-        post(this::update);
+        // New layout params set during layout only apply on the next pass: ask for it, then
+        // run the effects on the laid-out icons.
+        post(() -> {
+            for (FrameLayout page : pages) page.requestLayout();
+            post(this::update);
+        });
     }
 
     private PageContext context(int p) {
