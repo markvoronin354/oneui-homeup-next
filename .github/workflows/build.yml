@@ -38,3 +38,13 @@ jobs:
             --title "Latest build ($(git rev-parse --short HEAD))" \
             --notes "Install HomeUp-Next.apk, enable it in Vector with One UI Home and System Framework in scope, then force stop One UI Home (a reboot is needed once for System Framework). Every build is signed with the same key and installs over the previous one. Built from ${GITHUB_SHA}." \
             --target "${GITHUB_SHA}" --prerelease
+      - name: Publish to "preview" release (other branches, for trying a PR on the phone)
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete preview --yes --cleanup-tag || true
+          gh release create preview HomeUp-Next.apk \
+            --title "Preview build: ${GITHUB_REF_NAME} ($(git rev-parse --short HEAD))" \
+            --notes "Test build from branch ${GITHUB_REF_NAME}, not merged yet. Same signing key as latest, so it installs over it; install latest again to go back. Built from ${GITHUB_SHA}." \
+            --target "${GITHUB_SHA}" --prerelease
