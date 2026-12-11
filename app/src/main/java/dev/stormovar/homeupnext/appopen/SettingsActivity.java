@@ -440,72 +440,58 @@ public class SettingsActivity extends Activity {
 
     // ---- style previews (same math as the hook) ---------------------------------------------------
 
-    private final Matrix styleM = new Matrix();
-    private final StyleMath.Faces faces = new StyleMath.Faces();
+    private final StyleMath.Pose pose = new StyleMath.Pose();
 
     private RectF launchIconRect() {
         return new RectF(launchIcon.getLeft(), launchIcon.getTop(), launchIcon.getRight(), launchIcon.getBottom());
     }
 
     /** Mock app window and home at style progress t (0 = home, 1 = app open). */
-    private void styleFrame(float t) {
+    private void styleFrame(float t, boolean opening, float lin) {
         float w = preview.getWidth(), h = preview.getHeight();
         if (w == 0) return;
-        RectF icon = launchIconRect();
+        StyleMath.frame(cfg.style, w, h, launchIconRect(), t, opening, lin, pose);
         appWindow.setScaleX(1f);
         appWindow.setScaleY(1f);
         appWindow.setTranslationX(0f);
         appWindow.setTranslationY(0f);
-        appWindow.setClipToOutline(false);
-        appWindow.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
-        switch (cfg.style) {
-            case StyleMath.GENIE: {
-                float a = StyleMath.genie(styleM, w, h, icon, t);
-                appWindow.setAnimationMatrix(new Matrix(styleM));
-                float scale = Math.max(0.05f, Math.min(styleM.mapRadius(1f), 1f));
-                appBg.setCornerRadius(Math.max(StyleMath.cornerPx(icon, t), dp(40) * t) / scale);
-                appWindow.setAlpha(a);
-                break;
-            }
-            case StyleMath.CIRCLE: {
-                float r = StyleMath.circleRadius(w, h, icon, t);
-                float cx = icon.centerX(), cy = icon.centerY();
-                appWindow.setAnimationMatrix(null);
-                appBg.setCornerRadius(dp(40));
-                appWindow.setOutlineProvider(new android.view.ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View v, android.graphics.Outline o) {
-                        o.setRoundRect(Math.round(cx - r), Math.round(cy - r), Math.round(cx + r), Math.round(cy + r), r);
-                    }
-                });
-                appWindow.setClipToOutline(true);
-                appWindow.invalidateOutline();
-                appWindow.setAlpha(StyleMath.circleAlpha(t));
-                break;
-            }
-            default: {
-                StyleMath.faces(cfg.style, w, h, t, faces);
-                appBg.setCornerRadius(dp(40));
-                if (faces.appShown) {
-                    StyleMath.rectMatrix(styleM, w, h, faces.app);
-                    appWindow.setAnimationMatrix(new Matrix(styleM));
-                    appWindow.setAlpha(1f);
-                } else {
-                    appWindow.setAlpha(0f);
+        appWindow.setAnimationMatrix(pose.app.isIdentity() ? null : new Matrix(pose.app));
+        appWindow.setAlpha(StyleMath.clamp(pose.appAlpha, 0f, 1f));
+        if (pose.circle) {
+            float cx = pose.cx, cy = pose.cy, r = pose.r;
+            appBg.setCornerRadius(dp(40));
+            appWindow.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, android.graphics.Outline o) {
+                    o.setRoundRect(Math.round(cx - r), Math.round(cy - r), Math.round(cx + r), Math.round(cy + r), r);
                 }
-                if (faces.homeShown) {
-                    Matrix hm = new Matrix(faces.home);
-                    home.setAnimationMatrix(hm);
-                    home.setAlpha(1f);
-                } else {
-                    home.setAlpha(0f);
-                }
-                float k = (float) Math.sin(Math.PI * t);
-                float wr = cfg.wallpaperBlur ? cfg.blurDp() * getResources().getDisplayMetrics().density * k * 0.6f : 0f;
-                wallpaper.setRenderEffect(wr >= 0.5f ? RenderEffect.createBlurEffect(wr, wr, Shader.TileMode.CLAMP) : null);
-                break;
-            }
+            });
+            appWindow.setClipToOutline(true);
+            appWindow.invalidateOutline();
+        } else {
+            appWindow.setClipToOutline(false);
+            appWindow.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+            float scale = Math.max(0.05f, Math.min(pose.app.mapRadius(1f), 1f));
+            // The preview is a rounded phone: keep the window's own rounding once it's big.
+            float tt = StyleMath.clamp(t, 0f, 1f);
+            appBg.setCornerRadius(Math.max(pose.appCorner, dp(40) * tt) / scale);
         }
+        home.setAnimationMatrix(pose.home.isIdentity() ? null : new Matrix(pose.home));
+        home.setAlpha(StyleMath.clamp(pose.homeAlpha, 0f, 1f));
+        float density = getResources().getDisplayMetrics().density;
+        // Preview is ~40 % of the phone's size, so scale blurs down to look the same.
+        float r = pose.homeBlurDp * density * 0.45f;
+        android.graphics.RenderEffect fx = r >= 0.5f ? RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP) : null;
+        if (pose.homeDim > 0.005f) {
+            float k = 1f - pose.homeDim;
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setScale(k, k, k, 1f);
+            android.graphics.ColorMatrixColorFilter cf = new android.graphics.ColorMatrixColorFilter(cm);
+            fx = fx == null ? RenderEffect.createColorFilterEffect(cf) : RenderEffect.createColorFilterEffect(cf, fx);
+        }
+        home.setRenderEffect(fx);
+        float wr = cfg.wallpaperBlur ? cfg.blurDp() * density * pose.wallBlur * 0.6f : 0f;
+        wallpaper.setRenderEffect(wr >= 0.5f ? RenderEffect.createBlurEffect(wr, wr, Shader.TileMode.CLAMP) : null);
     }
 
     private void resetStyleViews() {
@@ -515,27 +501,28 @@ public class SettingsActivity extends Activity {
         appWindow.setAlpha(1f);
         home.setAnimationMatrix(null);
         home.setAlpha(1f);
+        home.setRenderEffect(null);
         wallpaper.setRenderEffect(null);
     }
 
+    private ValueAnimator stylePart(boolean opening) {
+        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(StyleMath.durationMs(cfg.style, cfg.speed, opening));
+        a.setInterpolator(StyleMath.interpolator(cfg.style, cfg.speed, opening));
+        a.addUpdateListener(v -> {
+            float f = (float) v.getAnimatedValue();
+            float lin = Math.min(1f, v.getCurrentPlayTime() / (float) Math.max(1, v.getDuration()));
+            styleFrame(opening ? f : 1f - f, opening, lin);
+        });
+        return a;
+    }
+
     private void playStylePreview() {
-        long ms = StyleMath.durationMs(cfg.style, cfg.speed);
-        boolean turns = cfg.style == StyleMath.FLIP || cfg.style == StyleMath.CUBE;
-        android.animation.TimeInterpolator openI = turns ? new PathInterpolator(0.45f, 0f, 0.25f, 1f)
-                : new PathInterpolator(0.3f, 0f, 0.1f, 1f);
-        android.animation.TimeInterpolator closeI = turns ? openI : new PathInterpolator(0.4f, 0f, 0.2f, 1f);
-        appBg.setCornerRadius(dp(40));
-        styleFrame(0f);
+        styleFrame(0f, true, 0f);
         appWindow.setVisibility(View.VISIBLE);
-        ValueAnimator open = ValueAnimator.ofFloat(0f, 1f);
-        open.setDuration(ms);
-        open.setInterpolator(openI);
-        open.addUpdateListener(a -> styleFrame((float) a.getAnimatedValue()));
-        ValueAnimator close = ValueAnimator.ofFloat(1f, 0f);
-        close.setDuration(ms * 9 / 10);
-        close.setInterpolator(closeI);
+        ValueAnimator open = stylePart(true);
+        ValueAnimator close = stylePart(false);
         close.setStartDelay(800);
-        close.addUpdateListener(a -> styleFrame((float) a.getAnimatedValue()));
         AnimatorSet all = new AnimatorSet();
         all.playSequentially(open, close);
         all.addListener(new android.animation.AnimatorListenerAdapter() {

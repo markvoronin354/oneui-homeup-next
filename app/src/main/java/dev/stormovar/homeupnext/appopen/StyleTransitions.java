@@ -12,7 +12,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.SurfaceControl;
 import android.view.View;
-import android.view.animation.PathInterpolator;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -25,6 +24,7 @@ import java.util.Set;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
+import dev.stormovar.homeupnext.ui.M3;
 
 /**
  * The Genie, Circular reveal, Card flip and Cube turn styles.
@@ -49,9 +49,6 @@ final class StyleTransitions {
     private static final int FLAG_IS_WALLPAPER = 1 << 1;
     private static final int ACTIVITY_TYPE_HOME = 2;
 
-    private static final PathInterpolator OPEN_EASE = new PathInterpolator(0.3f, 0f, 0.1f, 1f);
-    private static final PathInterpolator CLOSE_EASE = new PathInterpolator(0.4f, 0f, 0.2f, 1f);
-    private static final PathInterpolator TURN_EASE = new PathInterpolator(0.45f, 0f, 0.25f, 1f);
 
     private static final Set<Class<?>> HOOKED = new HashSet<>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -235,17 +232,23 @@ final class StyleTransitions {
 
     // ---- running ---------------------------------------------------------------------------------
 
+    /** Home screen pose left by the last style (keepsHomePose styles), 0 = at rest. */
+    private static float homeT;
+    private static int homeStyle = -1;
+    private static long lastHandledClose;
+    private static ValueAnimator homeSettle;
+
     private static void run(Plan p) {
         DepthAnimator d = DepthAnimator.any();
         View homeView = d != null ? d.homeRoot() : null;
-        Matrix m = new Matrix();
-        StyleMath.Faces faces = new StyleMath.Faces();
+        StyleMath.Pose pose = new StyleMath.Pose();
         float w = p.appBounds.width(), h = p.appBounds.height();
         // Icon in the app window's own coordinates.
         RectF icon = new RectF(p.icon);
         icon.offset(-p.appBounds.left, -p.appBounds.top);
         float px = p.appBounds.left - p.offset.x, py = p.appBounds.top - p.offset.y;
-        boolean turns = p.style == StyleMath.FLIP || p.style == StyleMath.CUBE;
+        if (!p.opening) lastHandledClose = SystemClock.uptimeMillis();
+        if (homeSettle != null) homeSettle.cancel();
 
         final boolean[] done = {false};
         Runnable finish = () -> {
@@ -275,7 +278,12 @@ final class StyleTransitions {
                 log(d, "finish callback failed: " + e);
             }
             if (homeView != null) {
-                if (p.opening) {
+                if (p.opening && StyleMath.keepsHomePose(p.style)) {
+                    // Like Depth: home stays blurred/moved behind the app and settles back
+                    // whichever way you go home (see onHomeResumed).
+                    homeT = 1f;
+                    homeStyle = p.style;
+                } else if (p.opening) {
                     // The app covers the home screen now; put it back for later.
                     homeView.postDelayed(() -> resetHome(homeView, d), 250);
                 } else {
@@ -287,7 +295,7 @@ final class StyleTransitions {
         try {
             SurfaceControl.Transaction st = p.startT;
             st.setLayer(p.app, 100_000);
-            frame(st, p, 0f, m, faces, homeView, d, w, h, icon, px, py);
+            frame(st, p, p.opening ? 0f : 1f, 0f, pose, homeView, d, w, h, icon, px, py);
             st.apply();
         } catch (Throwable e) {
             log(d, "start failed: " + e);
@@ -300,15 +308,15 @@ final class StyleTransitions {
         }
 
         ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
-        long ms = StyleMath.durationMs(p.style, p.cfg.speed);
-        a.setDuration(p.opening ? ms : ms * 9 / 10);     // closing a touch quicker, as One UI does
-        a.setInterpolator(turns ? TURN_EASE : p.opening ? OPEN_EASE : CLOSE_EASE);
+        a.setDuration(StyleMath.durationMs(p.style, p.cfg.speed, p.opening));
+        a.setInterpolator(StyleMath.interpolator(p.style, p.cfg.speed, p.opening));
         a.addUpdateListener(v -> {
             float f = (float) v.getAnimatedValue();
+            float lin = v.getDuration() > 0 ? Math.min(1f, v.getCurrentPlayTime() / (float) v.getDuration()) : 1f;
             float t = p.opening ? f : 1f - f;
             try {
                 SurfaceControl.Transaction tx = new SurfaceControl.Transaction();
-                frame(tx, p, t, m, faces, homeView, d, w, h, icon, px, py);
+                frame(tx, p, t, lin, pose, homeView, d, w, h, icon, px, py);
                 tx.apply();
             } catch (Throwable e) {
                 log(d, "frame failed: " + e);
@@ -327,71 +335,119 @@ final class StyleTransitions {
     }
 
     /** Puts everything at progress t (0 = home, 1 = app). */
-    private static void frame(SurfaceControl.Transaction tx, Plan p, float t, Matrix m, StyleMath.Faces faces,
+    private static void frame(SurfaceControl.Transaction tx, Plan p, float t, float lin, StyleMath.Pose o,
                               View homeView, DepthAnimator d, float w, float h, RectF icon, float px, float py) {
         if (!p.app.isValid()) return;
-        switch (p.style) {
-            case StyleMath.GENIE: {
-                float alpha = StyleMath.genie(m, w, h, icon, t);
-                Surf.matrix(tx, p.app, m, px, py);
-                tx.setAlpha(p.app, alpha);
-                float scale = Math.max(0.05f, Math.min(m.mapRadius(1f), 1f));
-                Surf.corner(tx, p.app, StyleMath.cornerPx(icon, t) / scale);
-                break;
+        StyleMath.frame(p.style, w, h, icon, t, p.opening, lin, o);
+        Surf.matrix(tx, p.app, o.app, px, py);
+        tx.setAlpha(p.app, StyleMath.clamp(o.appAlpha, 0f, 1f));
+        if (o.circle) {
+            Surf.crop(tx, p.app, new Rect(Math.round(o.cx - o.r), Math.round(o.cy - o.r),
+                    Math.round(o.cx + o.r), Math.round(o.cy + o.r)));
+            Surf.corner(tx, p.app, o.r);
+        } else {
+            // Corner radius is in the window's own pixels: undo the scale.
+            float scale = Math.max(0.05f, Math.min(o.app.mapRadius(1f), 1f));
+            Surf.corner(tx, p.app, o.appCorner / scale);
+        }
+        applyHome(homeView, d, o, w, h, p.cfg);
+        if (StyleMath.keepsHomePose(p.style)) {
+            homeT = StyleMath.clamp(t, 0f, 1f);
+            homeStyle = p.style;
+        }
+    }
+
+    private static final Matrix HM = new Matrix();
+
+    /** Home screen view at pose o (matrix in screen-sized coordinates w x h). */
+    private static void applyHome(View homeView, DepthAnimator d, StyleMath.Pose o, float w, float h, Config cfg) {
+        if (homeView == null) return;
+        float hw = homeView.getWidth(), hh = homeView.getHeight();
+        if (o.home.isIdentity()) {
+            homeView.setAnimationMatrix(null);
+        } else {
+            HM.reset();
+            if (hw > 0 && hh > 0 && (hw != w || hh != h)) {
+                HM.setScale(w / hw, h / hh);
+                HM.postConcat(o.home);
+                HM.postScale(hw / w, hh / h);
+            } else {
+                HM.set(o.home);
             }
-            case StyleMath.CIRCLE: {
-                float r = StyleMath.circleRadius(w, h, icon, t);
-                Surf.matrix(tx, p.app, new Matrix(), px, py);
-                float cx = icon.centerX(), cy = icon.centerY();
-                Surf.crop(tx, p.app, new Rect(Math.round(cx - r), Math.round(cy - r),
-                        Math.round(cx + r), Math.round(cy + r)));
-                Surf.corner(tx, p.app, r);
-                tx.setAlpha(p.app, StyleMath.circleAlpha(t));
-                break;
-            }
-            case StyleMath.FLIP:
-            case StyleMath.CUBE: {
-                StyleMath.faces(p.style, w, h, t, faces);
-                if (faces.appShown) {
-                    StyleMath.rectMatrix(m, w, h, faces.app);
-                    Surf.matrix(tx, p.app, m, px, py);
-                    tx.setAlpha(p.app, 1f);
-                } else {
-                    tx.setAlpha(p.app, 0f);
-                }
-                if (homeView != null) {
-                    if (faces.homeShown) {
-                        // The home view may be a different size from the app window: scale over.
-                        float hw = homeView.getWidth(), hh = homeView.getHeight();
-                        Matrix hm = new Matrix();
-                        if (hw > 0 && hh > 0 && (hw != w || hh != h)) {
-                            hm.setScale(w / hw, h / hh);
-                            hm.postConcat(faces.home);
-                            hm.postScale(hw / w, hh / h);
-                        } else {
-                            hm.set(faces.home);
-                        }
-                        homeView.setAnimationMatrix(hm);
-                        homeView.setAlpha(1f);
-                    } else {
-                        homeView.setAlpha(0f);
-                    }
-                }
-                if (d != null && p.cfg.wallpaperBlur) {
-                    float k = (float) Math.sin(Math.PI * t);
-                    d.wallpaperBlur(Math.round(k * p.cfg.blurDp() * 1.2f * d.density()));
-                }
-                break;
-            }
-            default:
-                break;
+            homeView.setAnimationMatrix(new Matrix(HM));
+        }
+        homeView.setAlpha(StyleMath.clamp(o.homeAlpha, 0f, 1f));
+        float density = d != null ? d.density() : 3f;
+        float r = o.homeBlurDp * density;
+        float dim = StyleMath.clamp(o.homeDim, 0f, 0.9f);
+        android.graphics.RenderEffect fx = null;
+        if (r >= 0.5f) fx = android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP);
+        if (dim > 0.005f) {
+            float k = 1f - dim;
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setScale(k, k, k, 1f);
+            android.graphics.ColorMatrixColorFilter cf = new android.graphics.ColorMatrixColorFilter(cm);
+            fx = fx == null ? android.graphics.RenderEffect.createColorFilterEffect(cf)
+                    : android.graphics.RenderEffect.createColorFilterEffect(cf, fx);
+        }
+        homeView.setRenderEffect(fx);
+        if (d != null) {
+            d.wallpaperBlur(cfg.wallpaperBlur ? Math.round(o.wallBlur * cfg.blurDp() * 1.2f * density) : 0);
         }
     }
 
     private static void resetHome(View homeView, DepthAnimator d) {
         homeView.setAnimationMatrix(null);
         homeView.setAlpha(1f);
+        homeView.setRenderEffect(null);
         if (d != null) d.wallpaperBlur(0);
+        homeT = 0f;
+    }
+
+    /**
+     * Home screen came back (main thread). If the app wasn't closed through our transition
+     * (swipe up to home, Recents...), the window motion was One UI's; settle the home screen
+     * from its kept pose with a spring, like Depth does.
+     */
+    static void onHomeResumed(DepthAnimator d, boolean locked) {
+        if (homeT <= 0.001f || homeStyle < 0) return;
+        View homeView = d.homeRoot();
+        if (homeView == null) return;
+        if (locked) {
+            if (homeSettle != null) homeSettle.cancel();
+            resetHome(homeView, d);
+            return;
+        }
+        // Our own close may start a moment after the resume: give it a chance first.
+        MAIN.postDelayed(() -> {
+            if (SystemClock.uptimeMillis() - lastHandledClose < 1500) return;
+            if (homeT <= 0.001f || (homeSettle != null && homeSettle.isRunning())) return;
+            Config cfg = DepthAnimator.config;
+            int style = homeStyle;
+            float from = homeT;
+            float w = homeView.getWidth(), h = homeView.getHeight();
+            StyleMath.Pose o = new StyleMath.Pose();
+            RectF icon = new RectF(w / 2f - 1f, h - 2f, w / 2f + 1f, h);
+            M3.Spring s = new M3.Spring(cfg.closeDamping(), cfg.closeStiffness());
+            ValueAnimator a = ValueAnimator.ofFloat(from, 0f);
+            a.setDuration(s.durationMs);
+            a.setInterpolator(s);
+            a.addUpdateListener(v -> {
+                float t = (float) v.getAnimatedValue();
+                StyleMath.frame(style, w, h, icon, t, false, v.getAnimatedFraction(), o);
+                applyHome(homeView, d, o, w, h, cfg);
+                homeT = Math.max(0f, t);
+            });
+            a.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    resetHome(homeView, d);
+                }
+            });
+            homeSettle = a;
+            a.start();
+            debug("home settles after a close One UI animated (" + StyleMath.NAMES[style] + ")");
+        }, 90);
     }
 
     // ---- helpers ---------------------------------------------------------------------------------

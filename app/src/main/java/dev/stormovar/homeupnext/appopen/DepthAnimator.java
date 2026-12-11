@@ -264,6 +264,9 @@ final class DepthAnimator {
         }
         lastResumed = new java.lang.ref.WeakReference<>(this);
         ownScreenLaunch = false;
+        if (config.style != StyleMath.DEPTH) {
+            StyleTransitions.onHomeResumed(this, keyguard != null && keyguard.isKeyguardLocked());
+        }
         if (progress <= 0.001f && (running == null || target == 0f)) return;
         if (running != null && target == 0f) return;     // already settling
         boolean locked = keyguard != null && keyguard.isKeyguardLocked();
