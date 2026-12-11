@@ -619,12 +619,16 @@ public final class CardEngine {
      * HWUI draws a card flat (its perspective dropped) when the animation matrix's x perspective
      * term is negative, i.e. the card's right edge is the near one: the left face of the 3D cube,
      * right-hand cards in Cover flow. Such a card is drawn mirrored instead (which flips the
-     * term's sign and draws fine) and its children are mirrored back, so the content reads
-     * normally.
+     * term's sign and draws fine) and its children are mirrored back inside a hardware layer, so
+     * the content reads normally.
      */
     private void setMirrored(View v, Applied a, boolean on) {
         if (a.mirrored == on) return;
         a.mirrored = on;
+        // The children's mirror-back alone puts the content's draw calls back under a negative
+        // perspective term, which drew flat again (1.2.10). In a hardware layer the content is
+        // drawn untransformed and only the layer, still mirrored, goes through the perspective.
+        v.setLayerType(on ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE, null);
         if (!(v instanceof ViewGroup)) return;
         ViewGroup g = (ViewGroup) v;
         for (int i = 0; i < g.getChildCount(); i++) {
