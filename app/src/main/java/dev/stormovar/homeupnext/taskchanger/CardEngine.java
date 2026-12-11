@@ -31,7 +31,7 @@ public final class CardEngine {
     static volatile java.lang.ref.WeakReference<View> gestureLayer = new java.lang.ref.WeakReference<>(null);
     private long sessionStart, overlayGoneAt = -1;
     private boolean overlaySeen;
-    private float strength = 1f;
+    private float strength = 1f, refSize;
 
     /** Logs every card's geometry each frame to logcat (tag TaskFx), for the debug option. */
     public static volatile boolean trace;
@@ -118,6 +118,7 @@ public final class CardEngine {
         motion.close = c.push;
         motion.offset = c.offset;
         motion.hasOffset = true;
+        motion.refSize = refSize;
         Fx.transform(cfg, c.p, along, across, step, vertical, c.e, motion, res);
         res.alpha *= c.fade;
         // Far cards fade out before One UI recycles them at the edge (styles like Cube still
@@ -350,6 +351,9 @@ public final class CardEngine {
             opening = false;
         }
         boolean stillOpening = false;
+        Card nearest = cards.get(0);
+        for (Card c : cards) if (Math.abs(c.p) < Math.abs(nearest.p)) nearest = c;
+        refSize = vertical ? nearest.h : nearest.w;
         // Opening from an app: One UI's gesture layer covers the list, unstyled. Hold the style
         // back while it's there and ease it in over 220 ms once it goes, instead of all at once.
         View gl = gestureLayer.get();

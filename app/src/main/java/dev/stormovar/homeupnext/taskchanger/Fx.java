@@ -20,11 +20,11 @@ public final class Fx {
     // ---- styles ---------------------------------------------------------------------------------
 
     public static final int NONE = 0, COVER_FLOW = 1, CAROUSEL = 2, CUBE = 3, ARC = 4, FAN = 5,
-            DEPTH = 6, WAVE = 7, TUMBLE = 8, SPIRAL = 9, ACCORDION = 10, ELASTIC = 11;
+            DEPTH = 6, WAVE = 7, TUMBLE = 8, SPIRAL = 9, ACCORDION = 10, ELASTIC = 11, CUBE_3D = 12;
 
     public static final String[] STYLE_NAMES = {
             "None", "Cover flow", "Carousel", "Cube", "Arc", "Fan", "Depth", "Wave", "Tumble", "Spiral",
-            "Accordion", "Elastic",
+            "Accordion", "Elastic", "3D cube",
     };
     public static final String[] STYLE_HINTS = {
             "One UI's own layout, untouched",
@@ -39,6 +39,7 @@ public final class Fx {
             "Cards twist around their centre as they pass",
             "Side cards fold up in a zigzag, like a folding screen",
             "Cards stretch apart and lean into a fast swipe, then spring back",
+            "The cards are the sides of a solid cube that turns as you swipe",
     };
 
     // ---- swipe to close -------------------------------------------------------------------------
@@ -67,6 +68,8 @@ public final class Fx {
         /** The card's real distance from the middle along the list, px, when {@link #hasOffset}. */
         public float offset;
         public boolean hasOffset;
+        /** Size along the list of the card nearest the middle, px (0 = unknown). */
+        public float refSize;
 
         void clear() {
             index = 0;
@@ -195,6 +198,43 @@ public final class Fx {
         out.postConcat(ROT);
     }
 
+    /** Sign of Camera.translate's z that moves a card away from you. */
+    private static final float Z_AWAY;
+
+    static {
+        Camera c = new Camera();
+        c.save();
+        c.translate(0, 0, 200);
+        Matrix m = new Matrix();
+        c.getMatrix(m);
+        c.restore();
+        float[] pt = {100, 0};
+        m.mapPoints(pt);
+        Z_AWAY = Math.abs(pt[0]) < 100 ? 1f : -1f;
+    }
+
+    /**
+     * A face of a cube {@code size} wide seen from outside, turned {@code deg} (+ = right edge
+     * away) about the cube's vertical axis, which sits {@code size / 2} behind the screen at the
+     * middle of the list. {@code natural} is where the card really is, relative to that middle:
+     * the projection is centred on the middle, not on the card, so both visible faces share one
+     * vanishing point and meet exactly at their common edge.
+     */
+    private static void cubeFace(Matrix out, float deg, float size, float back, float natural, float dist) {
+        double th = Math.toRadians(deg);
+        float r = size / 2f;
+        float x = (float) (r * Math.sin(th));
+        float z = (float) (r * (1 - Math.cos(th))) + back; // away from you
+        CAM.save();
+        CAM.setLocation(0, 0, -dist / 72f);
+        CAM.translate(x, 0, z * Z_AWAY);
+        CAM.rotateY(deg * RIGHT_AWAY_Y);
+        CAM.getMatrix(ROT);
+        CAM.restore();
+        ROT.postTranslate(-natural, 0);
+        out.postConcat(ROT);
+    }
+
     private static float clamp(float v, float lo, float hi) {
         return v < lo ? lo : (v > hi ? hi : v);
     }
@@ -229,7 +269,7 @@ public final class Fx {
         float k = cfg.intensity / 100f;
         float ap = Math.abs(p), s = Math.signum(p), a1 = Math.min(ap, 1f), a2 = Math.min(ap, 2f);
         float dist = Math.max(w, h) * 3.2f; // camera distance: mild, natural perspective
-        float alphaMul = 1f, closeBlur = 0f;
+        float alphaMul = 1f, closeBlur = 0f, shade = 1f;
         // Where the card really is, relative to the middle (styles that place cards themselves
         // undo this). Home Up's layouts don't space cards evenly, so p * step is only a guess.
         float natural = mo.hasOffset ? mo.offset : p * step;
@@ -329,6 +369,24 @@ public final class Fx {
                 m.postTranslate(x - natural, 0);
                 break;
             }
+            case CUBE_3D: {
+                // Only the two faces turning through the middle show; a face turned edge-on is
+                // gone. The cube backs off a little mid-turn so its edge never pokes out of the
+                // screen, and turned faces darken as they face away from the light.
+                float u = clamp(p, -1f, 1f);
+                if (ap >= 1f) {
+                    alphaMul = 0f;
+                    break;
+                }
+                // All faces the size of the middle card, so neighbours One UI draws a little
+                // bigger or smaller still meet it edge to edge.
+                float face = mo.refSize > 0f ? mo.refSize : w;
+                if (face != w) m.postScale(face / w, face / w);
+                float back = (float) Math.sin(Math.abs(u) * Math.PI) * face * 0.28f * Math.min(k, 1.5f);
+                cubeFace(m, u * 90f, face, back, natural, dist);
+                shade = 0.35f + 0.65f * (float) Math.cos(Math.toRadians(u * 90f));
+                break;
+            }
             case ELASTIC: {
                 float speed = Math.min(Math.abs(mo.vel), 8f);
                 float skew = clamp(-mo.vel * 0.035f * k, -0.28f, 0.28f);
@@ -382,7 +440,7 @@ public final class Fx {
 
         // Colour: dim, black and white, and blur grow with distance from the middle.
         float far = Math.min(ap, 1.5f) / 1.5f;
-        r.brightness = 1f - cfg.dim / 100f * far;
+        r.brightness = (1f - cfg.dim / 100f * far) * shade;
         if (cfg.mono) r.saturation = 1f - a1;
         if (cfg.blur > 0) r.blurPx = cfg.blur * a1; // dp, the caller converts
         r.blurPx = Math.max(r.blurPx, closeBlur);
