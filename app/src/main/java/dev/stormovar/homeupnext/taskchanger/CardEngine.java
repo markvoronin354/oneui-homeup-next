@@ -42,10 +42,8 @@ public final class CardEngine {
 
     private static final class Applied {
         final Matrix matrix = new Matrix();
-        boolean hasMatrix, turned;
-        float camDist0;
-        // One UI's own scale and translation while the cube owns them, and what we last set.
-        float oneSx, oneSy, oneTx, ourSx, ourSy, ourTx;
+        boolean hasMatrix, turned;  // turned: One UI's thumbnail tilt held at 0
+        float tilt0;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -149,9 +147,8 @@ public final class CardEngine {
         }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
-        if (replace && !vertical) {
-            cubeFace(c, cfg, along, across);
-        } else if (replace) {
+        if (replace) {
+            untilt(c.v);
             // Untransformed card (its own coordinates, centred) -> the style -> the container,
             // then cancel One UI's transform, which RenderNode applies after ours:
             // left/top · animation matrix · own transform.
@@ -169,7 +166,7 @@ public final class CardEngine {
             whole.preTranslate(-c.cx, -c.cy);
             whole.postTranslate(c.cx, c.cy);
         }
-        if (!(replace && !vertical)) {
+        if (!replace) {
             Applied a0 = touched.get(target);
             if (a0 != null) unturn(target, a0);
         }
@@ -184,74 +181,69 @@ public final class CardEngine {
     }
 
 
-    private final float[] cube = new float[6];
-
     /**
-     * The 3D cube's face through the card's own rotationY and camera distance, plus a flat
-     * (affine) animation matrix that moves and sizes it. HWUI drew a face flat when the animation
-     * matrix itself carried the perspective and the face's near edge was its right one (the
-     * left face); its own 3D rotation draws both sides. The numbers make the view's projection
-     * equal the cube's: same depth along the face (camera distance and angle), then the affine
-     * part puts the shared edges where the cube has them.
+     * One UI's Tilt stack fakes a 3D lean inside each thumbnail: TaskSceneView skews its own
+     * drawing by {@code tiltRadian} (a keystone in local coordinates). On the 3D cube's left faces
+     * that lean is the opposite of the cube's real perspective and cancelled it, so the face
+     * looked flat. The cube sets it to 0 each frame (One UI sets it again as it scrolls) and puts
+     * back the last value One UI used when the card leaves the cube.
      */
-    private void cubeFace(Card c, Config cfg, float w, float h) {
-        View v = c.v;
-        Applied a = touched.get(v);
+    private void untilt(View card) {
+        View th = findThumb(card, 0);
+        if (th == null) return;
+        java.lang.reflect.Field f = tiltField(th.getClass());
+        if (f == null) return;
+        Applied a = touched.get(card);
         if (a == null) {
             a = new Applied();
-            touched.put(v, a);
+            touched.put(card, a);
         }
-        float t = strength;
-        Fx.cubeView(cfg, c.p, w, h, motion, t, cube);
-        float deg = cube[0], f = cube[1], fH = cube[2], xs = cube[3], z = cube[4], dist = cube[5];
-        double th = Math.toRadians(deg);
-        float sin = (float) Math.sin(th), cos = (float) Math.cos(th);
-        if (!a.turned) {
+        try {
+            float now = f.getFloat(th);
+            if (now != 0f) {
+                a.tilt0 = now;
+                f.setFloat(th, 0f);
+                th.invalidate();
+            }
             a.turned = true;
-            a.camDist0 = v.getCameraDistance();
-            a.oneSx = v.getScaleX();
-            a.oneSy = v.getScaleY();
-            a.oneTx = v.getTranslationX();
+        } catch (Throwable ignored) {
         }
-        whole.reset();
-        if (f == 0f || cos <= 0f) return;
-        float px = v.getPivotX();
-        float denP = dist + z + f * sin * (px - w / 2f);      // depth at the pivot's column
-        float numP = dist * (xs + f * cos * (px - w / 2f));
-        float alpha = numP / denP;
-        float beta = dist * f * cos - alpha * f * sin;
-        // The view's own 3D turn (camera at its pivot) matches the cube when its scale and
-        // camera distance are these; no animation matrix at all, which HWUI drew flat on the
-        // left face whenever one was set, perspective or not.
-        float sx = beta / (denP * cos);
-        float sy = dist * fH / denP;
-        float camPx = denP * sx / f;
-        float ref = c.cx - c.offset;
-        float tx = ref + alpha - v.getLeft() - px;
-        sx = a.oneSx + (sx - a.oneSx) * t;
-        sy = a.oneSy + (sy - a.oneSy) * t;
-        tx = a.oneTx + (tx - a.oneTx) * t;
-        float dpi = v.getResources().getDisplayMetrics().densityDpi;
-        v.setCameraDistance(camPx * dpi / 72f);
-        v.setRotationY(deg);
-        v.setScaleX(sx);
-        v.setScaleY(sy);
-        v.setTranslationX(tx);
-        a.ourSx = v.getScaleX();
-        a.ourSy = v.getScaleY();
-        a.ourTx = v.getTranslationX();
-        whole.reset();
     }
 
     private void unturn(View v, Applied a) {
         if (!a.turned) return;
         a.turned = false;
-        v.setRotationY(0f);
-        v.setCameraDistance(a.camDist0);
-        // Give One UI back its own values, unless it set new ones meanwhile.
-        if (v.getScaleX() == a.ourSx) v.setScaleX(a.oneSx);
-        if (v.getScaleY() == a.ourSy) v.setScaleY(a.oneSy);
-        if (v.getTranslationX() == a.ourTx) v.setTranslationX(a.oneTx);
+        View th = findThumb(v, 0);
+        java.lang.reflect.Field f = th == null ? null : tiltField(th.getClass());
+        if (f == null) return;
+        try {
+            if (f.getFloat(th) == 0f && a.tilt0 != 0f) {
+                f.setFloat(th, a.tilt0);
+                th.invalidate();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Class<?> tiltClass;
+    private static java.lang.reflect.Field tiltFieldCache;
+
+    private static java.lang.reflect.Field tiltField(Class<?> k) {
+        if (k == tiltClass) return tiltFieldCache;
+        tiltClass = k;
+        tiltFieldCache = null;
+        for (Class<?> c = k; c != null && c != View.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (f.getType() == float.class && f.getName().toLowerCase(java.util.Locale.US).contains("tilt")) {
+                    f.setAccessible(true);
+                    tiltFieldCache = f;
+                    android.util.Log.i("TaskFx", "tilt field " + c.getName() + "." + f.getName());
+                    return f;
+                }
+            }
+        }
+        android.util.Log.i("TaskFx", "no tilt field in " + k.getName());
+        return null;
     }
 
     private final float[] corners = new float[8];
@@ -346,6 +338,12 @@ public final class CardEngine {
             sb.append(" thumb ").append(o[0]).append(',').append(o[1]).append(' ')
                     .append(th.getWidth()).append('x').append(th.getHeight())
                     .append(String.format(java.util.Locale.US, " s%.2f", th.getScaleX()));
+            java.lang.reflect.Field tf = tiltField(th.getClass());
+            try {
+                if (tf != null) sb.append(String.format(java.util.Locale.US, " tilt%.3f was%.3f", tf.getFloat(th),
+                        touched.get(v) != null ? touched.get(v).tilt0 : 0f));
+            } catch (Throwable ignored) {
+            }
         }
         android.util.Log.i("TaskFx", sb.toString());
     }
@@ -397,21 +395,6 @@ public final class CardEngine {
 
     private void measure(View v, Card c) {
         c.v = v;
-        Applied a = touched.get(v);
-        if (a != null && a.turned) {
-            // The cube owns this card's scale and translationX: read One UI's own values, which
-            // it may have set again since (then the view no longer holds what we set).
-            if (v.getScaleX() != a.ourSx) a.oneSx = v.getScaleX();
-            if (v.getScaleY() != a.ourSy) a.oneSy = v.getScaleY();
-            if (v.getTranslationX() != a.ourTx) a.oneTx = v.getTranslationX();
-            // Turned about its pivot, the pivot stays put: that's the centre One UI places.
-            c.cx = v.getLeft() + v.getPivotX() + a.oneTx;
-            c.cy = v.getTop() + v.getPivotY() + v.getTranslationY();
-            c.w = v.getWidth() * Math.abs(a.oneSx);
-            c.h = v.getHeight() * Math.abs(a.oneSy);
-            c.push = 0f;
-            return;
-        }
         pt[0] = v.getWidth() / 2f;
         pt[1] = v.getHeight() / 2f;
         v.getMatrix().mapPoints(pt);

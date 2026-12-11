@@ -237,28 +237,6 @@ public final class Fx {
         out.postConcat(ROT);
     }
 
-    /**
-     * The 3D cube face for a card at {@code p}, eased in by {@code t} (0..1): out = {angle
-     * (+ = right edge away, degrees), width scale, height scale, sideways shift and depth of the
-     * face centre (px), camera distance (px)}. Same numbers as {@link #transform}'s CUBE_3D.
-     */
-    public static void cubeView(Config cfg, float p, float w, float h, Motion mo, float t, float[] out) {
-        float k = cfg.intensity / 100f;
-        float u = clamp(p, -1f, 1f);
-        float face = mo.refSize > 0f ? mo.refSize : w;
-        float faceH = mo.refAcross > 0f ? mo.refAcross : h * face / w;
-        float back = (float) Math.sin(Math.abs(u) * Math.PI) * face * 0.28f * Math.min(k, 1.5f) * t;
-        float deg = clamp(u * 90f * t, -89f, 89f);
-        double th = Math.toRadians(deg);
-        float r = face / 2f;
-        out[0] = deg;
-        out[1] = 1f + (face / w - 1f) * t;
-        out[2] = 1f + (faceH / h - 1f) * t;
-        out[3] = (float) (r * Math.sin(th));
-        out[4] = (float) (r * (1 - Math.cos(th))) + back;
-        out[5] = Math.max(face, faceH) * 3.2f;
-    }
-
     private static float clamp(float v, float lo, float hi) {
         return v < lo ? lo : (v > hi ? hi : v);
     }
