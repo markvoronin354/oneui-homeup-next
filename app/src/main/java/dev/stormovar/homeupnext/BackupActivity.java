@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Set;
 
 import dev.stormovar.homeupnext.ui.M3;
+import dev.stormovar.homeupnext.ui.Page;
 
 /**
  * Global backup: writes every feature's settings, plus the main screen's master switch, to one
@@ -69,22 +70,15 @@ public class BackupActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
 
-        TextView kicker = M3.text(this, "HomeUp Next", 14, 600, col.primary);
-        kicker.setPadding(dp(8), dp(40), 0, 0);
-        content.addView(kicker);
-        TextView title = M3.text(this, "Back up and\nrestore", 44, 800, col.onSurface);
-        title.setLetterSpacing(-0.03f);
-        title.setLineSpacing(0, 0.95f);
-        title.setPadding(dp(8), dp(12), 0, 0);
-        content.addView(title);
+        content.addView(Page.header(this, col, "Back up and restore"));
         TextView sub = M3.text(this, "Save the settings of every feature, and whether HomeUp Next is on, to one file. "
-                + "Restore it after a reinstall or on another phone.", 16, 400, col.onSurfaceVariant);
+                + "Restore it after a reinstall or on another phone.", 15, 400, col.onSurfaceVariant);
         sub.setLineSpacing(0, 1.2f);
-        sub.setPadding(dp(8), dp(14), dp(16), 0);
+        sub.setPadding(dp(8), 0, dp(16), 0);
         content.addView(sub);
 
         content.addView(action("Back up to a file", "Choose where to save it: Downloads, Drive, anywhere",
-                col.primaryContainer, col.onPrimaryContainer, true, this::pickSave), lp(28));
+                col.primaryContainer, col.onPrimaryContainer, true, this::pickSave), lp(20));
         content.addView(action("Restore from a file", "Replaces all current settings with the backup's",
                 col.surfaceContainerHigh, col.onSurface, false, this::pickOpen), lp(4));
 

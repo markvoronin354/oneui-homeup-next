@@ -65,9 +65,9 @@ public class SettingsActivity extends Activity {
         content.setClipChildren(false);
         content.setClipToPadding(false);
 
-        content.addView(hero());
-        content.addView(buildPreview(), lp(-1, dp(420), 20));
-        content.addView(masterCard(), lp(-1, -2, 12));
+        content.addView(Page.header(this, col, "Unlock animation"));
+        content.addView(masterCard(), lp(-1, -2, 0));
+        content.addView(buildPreview(), lp(-1, dp(420), 16));
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -171,39 +171,8 @@ public class SettingsActivity extends Activity {
 
     // ---- header ---------------------------------------------------------------------------------
 
-    private View hero() {
-        LinearLayout h = new LinearLayout(this);
-        h.setOrientation(LinearLayout.VERTICAL);
-        h.setPadding(dp(8), dp(28), dp(8), 0);
-
-        String version = "";
-        try {
-            version = " · v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) {
-        }
-        TextView chip = M3.text(this, "HomeUp Next" + version, 13, 600, col.onTertiaryContainer);
-        chip.setPadding(dp(14), dp(8), dp(14), dp(8));
-        chip.setBackground(M3.rounded(col.tertiaryContainer, dp(50)));
-        h.addView(chip, new LinearLayout.LayoutParams(-2, -2));
-
-        TextView title = M3.text(this, "Unlock\nanimation", 52, 800, col.onSurface);
-        title.setLetterSpacing(-0.03f);
-        title.setLineSpacing(0, 0.92f);
-        title.setPadding(0, dp(18), 0, 0);
-        h.addView(title);
-
-        TextView sub = M3.text(this, "Home screen icons fly in, iPhone style, every time you unlock.",
-                17, 400, col.onSurfaceVariant);
-        sub.setLineSpacing(0, 1.2f);
-        sub.setPadding(0, dp(12), dp(24), 0);
-        h.addView(sub);
-        return h;
-    }
-
     private TextView sectionLabel(String s) {
-        TextView t = M3.text(this, s, 22, 700, col.primary);
-        t.setPadding(dp(8), dp(36), dp(8), dp(14));
-        return t;
+        return Page.sectionLabel(this, col, s);
     }
 
     // ---- preview --------------------------------------------------------------------------------
@@ -319,56 +288,15 @@ public class SettingsActivity extends Activity {
     // ---- master switch --------------------------------------------------------------------------
 
     private View masterCard() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(24), dp(22), dp(20), dp(22));
-        GradientDrawable bg = M3.rounded(cfg.enabled ? col.primaryContainer : col.surfaceContainerHighest, dp(32));
-        row.setBackground(bg);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = M3.text(this, "Use unlock animation", 20, 700, col.onSurface);
-        TextView sub = M3.text(this, "", 14, 400, col.onSurfaceVariant);
-        sub.setPadding(0, dp(6), 0, 0);
-        texts.addView(title);
-        texts.addView(sub);
-        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        M3Switch sw = new M3Switch(this, col);
-        row.addView(sw);
-
-        final int[] curBg = {bg.getColor() != null ? bg.getColor().getDefaultColor() : col.primaryContainer};
-        final ValueAnimator[] colorAnim = {null};
-        Runnable paint = () -> {
-            boolean on = cfg.enabled;
-            int fg = on ? col.onPrimaryContainer : col.onSurface;
-            title.setTextColor(fg);
-            sub.setTextColor(on ? M3.alpha(col.onPrimaryContainer, 0.8f) : col.onSurfaceVariant);
-            sub.setText(on ? "On · applies at your next unlock" : "Off · One UI's own unlock is used");
-            row.setStateDescription(on ? "On" : "Off");
-            int from = curBg[0], to = on ? col.primaryContainer : col.surfaceContainerHighest;
-            if (colorAnim[0] != null) colorAnim[0].cancel();
-            colorAnim[0] = M3.spring(0f, 1f, M3.EFFECTS_DAMPING, 400f, p -> {
-                curBg[0] = M3.mix(from, to, p);
-                bg.setColor(curBg[0]);
-            });
-        };
-        sw.setOn(cfg.enabled, false);
-        paint.run();
-        refreshers.add(() -> {
-            sw.setOn(cfg.enabled, true);
-            paint.run();
-        });
-        sw.setListener(on -> {
+        Page.MasterPill pill = new Page.MasterPill(this, col);
+        pill.set(cfg.enabled, false);
+        refreshers.add(() -> pill.set(cfg.enabled, true));
+        pill.setListener(on -> {
             cfg.enabled = on;
-            paint.run();
             changed();
             updateEnabled(true);
         });
-        row.setOnClickListener(v -> sw.toggle());
-        hookPress(row, bg, dp(32), dp(20), sw);
-        return row;
+        return pill;
     }
 
     private void updateEnabled(boolean animate) {
@@ -488,15 +416,7 @@ public class SettingsActivity extends Activity {
 
     /** Stacks cards into a connected group: large outer corners, small inner ones, thin gaps. */
     private View group(List<View> rows) {
-        LinearLayout g = new LinearLayout(this);
-        g.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < rows.size(); i++) {
-            View r = rows.get(i);
-            GradientDrawable bg = (GradientDrawable) r.getBackground();
-            bg.setCornerRadii(M3.groupRadii(dp(28), dp(8), i == 0, i == rows.size() - 1));
-            g.addView(r, lp(-1, -2, i == 0 ? 0 : 3));
-        }
-        return g;
+        return Page.group(this, col, rows);
     }
 
     private View slider(String label, int minPct, int maxPct, FloatGet get, FloatSet set, Fmt fmt, Fmt hint) {
