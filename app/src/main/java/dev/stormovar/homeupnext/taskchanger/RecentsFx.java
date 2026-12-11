@@ -119,7 +119,7 @@ final class RecentsFx implements ViewTreeObserver.OnPreDrawListener {
                 cfg = Config.load(root.getContext());
                 cfgAt = now;
             }
-            if (cfg.active() && cfg.open != Fx.OPEN_NONE) engine.startOpen(now);
+            engine.newSession(now, cfg.active() && cfg.open != Fx.OPEN_NONE);
             reportNext = cfg.debug;
         }
         if (!cfg.active()) {

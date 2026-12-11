@@ -44,24 +44,72 @@ public final class CardEngine {
     private final Fx.Result res = new Fx.Result();
     private final Matrix anim = new Matrix(), whole = new Matrix(), viewMat = new Matrix();
     private final float[] pt = new float[2];
-    private final Map<View, Integer> openRank = new HashMap<>();
     private long openStart = -1;
     private final Fx.Motion motion = new Fx.Motion();
     private final Fx.Sway sway = new Fx.Sway();
-    private float vel, lastScroll;
+    private float vel, lastMidP;
+    private View lastMid;
     private long lastNs;
+    private boolean haveOrientation;
+    private int sessionFrames;
+    private final Map<View, Long> firstSeen = new WeakHashMap<>(), openAt = new WeakHashMap<>();
+    private final Map<View, View> iconOwner = new WeakHashMap<>();
+    private static final float FADE_IN_MS = 160f;
     private final Matrix own = new Matrix(), ownInv = new Matrix();
     private int lastCards;
     private boolean lastVertical;
     private float lastStep;
 
-    public void startOpen(long now) {
-        openStart = now;
-        openRank.clear();
-        // A fresh look: no leftover speed or sway from the last time.
+    /** The task changer just opened: forget the last time, and play the opening if asked. */
+    public void newSession(long now, boolean open) {
+        openStart = open ? now : -1;
+        openAt.clear();
+        firstSeen.clear();
+        iconOwner.clear();
+        haveOrientation = false;
+        sessionFrames = 0;
         vel = 0;
         lastNs = 0;
+        lastMid = null;
         sway.reset();
+    }
+
+    /** Plays the opening again (preview). */
+    public void startOpen(long now) {
+        newSession(now, true);
+    }
+
+    /** Fractional rank of position {@code x} among sorted positions {@code a[0..m)}. */
+    private static float rankAt(float[] a, int m, float x, float size) {
+        if (m == 1) return (x - a[0]) / size;
+        float floor = size * 0.15f;
+        if (x <= a[0]) return (x - a[0]) / Math.max(a[1] - a[0], floor);
+        if (x >= a[m - 1]) return (m - 1) + (x - a[m - 1]) / Math.max(a[m - 1] - a[m - 2], floor);
+        int lo = 0, hi = m - 1;
+        while (hi - lo > 1) {
+            int mid = (lo + hi) >>> 1;
+            if (a[mid] <= x) lo = mid;
+            else hi = mid;
+        }
+        float g = a[hi] - a[lo];
+        return lo + (g <= 0.5f ? 0f : (x - a[lo]) / g);
+    }
+
+    private void styleCard(Card c, View target, Config cfg, float step, boolean vertical, float density) {
+        float along = vertical ? c.h : c.w, across = vertical ? c.w : c.h;
+        motion.index = c.index;
+        motion.vel = vel;
+        motion.sway = sway.angle;
+        motion.close = c.push;
+        motion.offset = c.offset;
+        motion.hasOffset = true;
+        Fx.transform(cfg, c.p, along, across, step, vertical, c.e, motion, res);
+        res.alpha *= c.fade;
+        // Card-centred transform -> the container's coordinates.
+        whole.set(res.matrix);
+        whole.preTranslate(-c.cx, -c.cy);
+        whole.postTranslate(c.cx, c.cy);
+        apply(target, whole, res, density);
     }
 
     public boolean opening(Config cfg, long now) {
@@ -85,6 +133,8 @@ public final class CardEngine {
         float cx, cy, w, h; // centre in the container's content coordinates, visual size
         float p;
         float push;         // the card's own translation across the list (swipe to close)
+        float offset;       // distance from the middle along the list, px
+        float e = 1f, fade = 1f;
         int index;
     }
 
@@ -137,66 +187,21 @@ public final class CardEngine {
             return false;
         }
 
-        // Which way the list runs, and how far apart the cards are.
-        float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-        for (Card c : cards) {
-            minX = Math.min(minX, c.cx);
-            maxX = Math.max(maxX, c.cx);
-            minY = Math.min(minY, c.cy);
-            maxY = Math.max(maxY, c.cy);
-        }
-        boolean vertical = cards.size() > 1 ? (maxY - minY) > (maxX - minX) : lastVertical;
-        float[] axis = new float[cards.size()];
-        for (int i = 0; i < axis.length; i++) axis[i] = vertical ? cards.get(i).cy : cards.get(i).cx;
-        Arrays.sort(axis);
-        Card first = cards.get(0);
-        float size = vertical ? first.h : first.w;
-        float step = size;
-        if (axis.length > 1) {
-            float[] gaps = new float[axis.length - 1];
-            for (int i = 0; i < gaps.length; i++) gaps[i] = axis[i + 1] - axis[i];
-            Arrays.sort(gaps);
-            step = gaps[gaps.length / 2];
-        }
-        step = Math.max(step, size * 0.15f);
-        if (step <= 1f) step = 1f;
-        lastVertical = vertical;
-        lastStep = step;
-
-        float ref = vertical ? container.getScrollY() + container.getHeight() / 2f
-                : container.getScrollX() + container.getWidth() / 2f;
-        for (Card c : cards) c.p = ((vertical ? c.cy : c.cx) - ref) / step;
-
-        if (trace) {
-            StringBuilder sb = new StringBuilder(96 + cards.size() * 90);
-            sb.append("f ").append(System.nanoTime() / 1_000_000 % 100_000)
-                    .append(" scroll ").append(container.getScrollX()).append(',').append(container.getScrollY())
-                    .append(" step ").append(Math.round(step)).append(vertical ? " V" : " H");
+        // Which way the list runs: decided once per opening, from the first frame with two or
+        // more cards. Deciding every frame flipped it when a card was dragged up to close it in
+        // Home Up's Tilt stack (cards only a quarter card apart sideways), and every card jumped.
+        if (!haveOrientation && cards.size() > 1) {
+            float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
             for (Card c : cards) {
-                View v = c.v;
-                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d tx%.0f ty%.0f s%.2f r%.1f ry%.1f a%.2f z%.1f cx%.0f p%.2f",
-                        container.indexOfChild(v), Integer.toHexString(System.identityHashCode(v) & 0xfff),
-                        v.getLeft(), v.getTop(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
-                        v.getRotation(), v.getRotationY(), v.getAlpha(), v.getZ(), c.cx, c.p));
+                minX = Math.min(minX, c.cx);
+                maxX = Math.max(maxX, c.cx);
+                minY = Math.min(minY, c.cy);
+                maxY = Math.max(maxY, c.cy);
             }
-            android.util.Log.d("TaskFx", sb.toString());
+            lastVertical = (maxY - minY) > (maxX - minX);
+            haveOrientation = true;
         }
-
-        // Swipe speed in cards per second (+ = cards moving right or down), smoothed.
-        float scroll = vertical ? container.getScrollY() : container.getScrollX();
-        long ns = System.nanoTime();
-        if (lastNs != 0) {
-            float dt = (ns - lastNs) / 1e9f;
-            if (dt > 0f && dt < 0.1f) {
-                float inst = -(scroll - lastScroll) / step / dt;
-                vel += (inst - vel) * Math.min(1f, dt * 16f);
-                if (inst == 0f && Math.abs(vel) < 0.02f) vel = 0f;
-                if (cfg.sway) sway.step(vel, dt, cfg.intensity);
-            }
-        }
-        lastNs = ns;
-        lastScroll = scroll;
-        if (!cfg.sway) sway.reset();
+        boolean vertical = lastVertical;
 
         // Swipe to close: a card pushed across the list (up, or sideways in a vertical list),
         // measured against the median so a layout that offsets every card doesn't count.
@@ -205,9 +210,9 @@ public final class CardEngine {
             View v = cards.get(i).v;
             push[i] = vertical ? v.getTranslationX() : v.getTranslationY();
         }
-        float[] sorted = push.clone();
-        Arrays.sort(sorted);
-        float median = sorted.length >= 3 ? sorted[sorted.length / 2] : 0f;
+        float[] sortedPush = push.clone();
+        Arrays.sort(sortedPush);
+        float median = sortedPush.length >= 3 ? sortedPush[sortedPush.length / 2] : 0f;
         for (int i = 0; i < push.length; i++) {
             float off = push[i] - median;
             Card c = cards.get(i);
@@ -217,62 +222,138 @@ public final class CardEngine {
             c.push = amount > 0f ? Math.min(1f, amount / Math.max(1f, across * 0.9f)) : 0f;
         }
 
-        // Opening: rank cards by distance from the middle when it starts.
-        boolean opening = openStart >= 0;
-        if (opening && openRank.isEmpty()) {
-            List<Card> byDist = new ArrayList<>(cards);
-            byDist.sort((x, y) -> Float.compare(Math.abs(x.p), Math.abs(y.p)));
-            for (int i = 0; i < byDist.size(); i++) openRank.put(byDist.get(i).v, i);
+        // Each card's place in the list, in cards from the middle, continuous while scrolling.
+        // Measured by rank, not by pixel spacing: the cards' positions along the list (one being
+        // pushed away to close left out) map piecewise-linearly to 0, 1, 2..., and the middle of
+        // the screen lands somewhere between two of them. In an evenly spaced list that equals
+        // distance / spacing; in Home Up's Tilt stack, where the spacing changes along the list
+        // and while scrolling, it still moves smoothly with no jumps.
+        Card first = cards.get(0);
+        float size = Math.max(1f, vertical ? first.h : first.w);
+        int m = 0;
+        for (Card c : cards) if (c.push < 0.05f) m++;
+        float[] axis = new float[Math.max(m, 1)];
+        if (m == 0) {
+            axis[0] = vertical ? first.cy : first.cx;
+            m = 1;
+        } else {
+            int j = 0;
+            for (Card c : cards) if (c.push < 0.05f) axis[j++] = vertical ? c.cy : c.cx;
         }
-        long since = opening ? now - openStart : Long.MAX_VALUE / 4;
-        if (opening && since > Fx.openTotalMs(cfg, cards.size()) + 32) {
+        Arrays.sort(axis, 0, m);
+        float ref = vertical ? container.getScrollY() + container.getHeight() / 2f
+                : container.getScrollX() + container.getWidth() / 2f;
+        float refRank = rankAt(axis, m, ref, size);
+        float stepSum = 0;
+        for (Card c : cards) {
+            float pos = vertical ? c.cy : c.cx;
+            c.p = rankAt(axis, m, pos, size) - refRank;
+            c.offset = pos - ref;
+        }
+        // A nominal spacing, for the status line and styles that need a size.
+        float step = m > 1 ? Math.max((axis[m - 1] - axis[0]) / (m - 1), size * 0.15f) : size;
+        lastStep = step;
+
+        if (trace) {
+            StringBuilder sb = new StringBuilder(96 + cards.size() * 90);
+            sb.append("f ").append(System.nanoTime() / 1_000_000 % 100_000)
+                    .append(" scroll ").append(container.getScrollX()).append(',').append(container.getScrollY())
+                    .append(" step ").append(Math.round(step)).append(vertical ? " V" : " H");
+            for (Card c : cards) {
+                View v = c.v;
+                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d tx%.0f ty%.0f s%.2f r%.1f a%.2f cx%.0f p%.2f",
+                        container.indexOfChild(v), Integer.toHexString(System.identityHashCode(v) & 0xfff),
+                        v.getLeft(), v.getTop(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
+                        v.getRotation(), v.getAlpha(), c.cx, c.p));
+            }
+            android.util.Log.d("TaskFx", sb.toString());
+        }
+
+        // Swipe speed in cards per second (+ = cards moving right or down), from the card nearest
+        // the middle, followed from frame to frame. Smoothed.
+        Card mid = cards.get(0);
+        for (Card c : cards) if (Math.abs(c.p) < Math.abs(mid.p)) mid = c;
+        long ns = System.nanoTime();
+        if (lastNs != 0 && mid.v == lastMid) {
+            float dt = (ns - lastNs) / 1e9f;
+            if (dt > 0f && dt < 0.1f) {
+                float dp = mid.p - lastMidP;
+                float inst = Math.abs(dp) > 0.8f ? vel : dp / dt;
+                vel += (inst - vel) * Math.min(1f, dt * 16f);
+                if (dp == 0f && Math.abs(vel) < 0.02f) vel = 0f;
+                if (cfg.sway) sway.step(vel, dt, cfg.intensity);
+            }
+        } else if (lastNs != 0) {
+            // The middle card changed: keep the speed, step the sway.
+            float dt = (ns - lastNs) / 1e9f;
+            if (cfg.sway && dt > 0f && dt < 0.1f) sway.step(vel, dt, cfg.intensity);
+        }
+        lastNs = ns;
+        lastMid = mid.v;
+        lastMidP = mid.p;
+        if (!cfg.sway) sway.reset();
+
+        // Opening. Each card starts its own animation when One UI first shows it (the card in the
+        // middle only appears once One UI has finished turning the app's window into it), at the
+        // earliest its staggered slot; the middle card is left alone so that hand-off stays clean.
+        boolean opening = openStart >= 0;
+        if (opening && now - openStart > Fx.openTotalMs(cfg, 8) + 900) {
             openStart = -1;
-            openRank.clear();
             opening = false;
         }
+        boolean stillOpening = false;
+        // Cards (and their icons) One UI adds after the first frame fade in instead of popping.
+        boolean firstFrame = sessionFrames++ == 0;
 
         for (Card c : cards) {
+            View v = c.v;
+            Long seen = firstSeen.get(v);
+            if (seen == null) {
+                seen = firstFrame ? Long.MIN_VALUE : now;
+                firstSeen.put(v, seen);
+            }
             float e = 1f;
             if (opening) {
-                Integer rank = openRank.get(c.v);
-                e = Fx.openProgress(cfg, since, rank == null ? 0 : rank);
+                Long start = openAt.get(v);
+                if (start == null && v.getAlpha() > 0.05f) {
+                    start = Math.abs(c.p) < 0.5f ? Long.MIN_VALUE
+                            : Math.max(now, openStart + openAt.size() * Fx.STAGGER_MS);
+                    openAt.put(v, start);
+                }
+                if (start == null) {
+                    e = 0f;
+                    stillOpening = true;
+                } else if (start != Long.MIN_VALUE) {
+                    e = Fx.openProgress(cfg, now - start, 0);
+                    if (now - start < Fx.openTotalMs(cfg, 0)) stillOpening = true;
+                }
             }
-            float along = vertical ? c.h : c.w, across = vertical ? c.w : c.h;
-            motion.index = c.index;
-            motion.vel = vel;
-            motion.sway = sway.angle;
-            motion.close = c.push;
-            Fx.transform(cfg, c.p, along, across, step, vertical, e, motion, res);
-            // Card-centred transform -> the container's coordinates.
-            whole.set(res.matrix);
-            whole.preTranslate(-c.cx, -c.cy);
-            whole.postTranslate(c.cx, c.cy);
-            apply(c.v, whole, res, density);
+            float fade = seen == Long.MIN_VALUE ? 1f : Math.min(1f, (now - seen) / FADE_IN_MS);
+            if (fade < 1f) stillOpening = true;
+            c.e = e;
+            c.fade = fade;
+            styleCard(c, c.v, cfg, step, vertical, density);
         }
 
-        // Icons and labels that sit on or just above a card move with it.
+        // Icons and labels that sit on or just above a card move with it. Each one is tied to its
+        // card the first time it's seen (while the cards are still where One UI put them), so it
+        // can't jump to a neighbour mid-swipe.
         if (others != null) {
             for (View o : others) {
-                Card owner = ownerOf(o, vertical);
+                View ownerView = iconOwner.get(o);
+                Card owner = null;
+                if (ownerView != null) {
+                    for (Card c : cards) if (c.v == ownerView) owner = c;
+                }
+                if (owner == null) {
+                    owner = ownerOf(o, vertical);
+                    if (owner != null) iconOwner.put(o, owner.v);
+                }
                 if (owner == null) {
                     reset(o);
                     continue;
                 }
-                float e = 1f;
-                if (opening) {
-                    Integer rank = openRank.get(owner.v);
-                    e = Fx.openProgress(cfg, since, rank == null ? 0 : rank);
-                }
-                float along = vertical ? owner.h : owner.w, across = vertical ? owner.w : owner.h;
-                motion.index = owner.index;
-                motion.vel = vel;
-                motion.sway = sway.angle;
-                motion.close = owner.push;
-                Fx.transform(cfg, owner.p, along, across, step, vertical, e, motion, res);
-                whole.set(res.matrix);
-                whole.preTranslate(-owner.cx, -owner.cy);
-                whole.postTranslate(owner.cx, owner.cy);
-                apply(o, whole, res, density);
+                styleCard(owner, o, cfg, step, vertical, density);
             }
         }
 
@@ -282,7 +363,7 @@ public final class CardEngine {
                 if (v.getParent() != container) reset(v);
             }
         }
-        return opening || vel != 0f || !sway.settled();
+        return stillOpening || vel != 0f || !sway.settled();
     }
 
     private final Card probe = new Card();

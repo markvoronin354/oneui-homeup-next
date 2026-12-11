@@ -64,6 +64,9 @@ public final class Fx {
         public float sway;
         /** 0..1 how far the card has been pushed away to close it. */
         public float close;
+        /** The card's real distance from the middle along the list, px, when {@link #hasOffset}. */
+        public float offset;
+        public boolean hasOffset;
 
         void clear() {
             index = 0;
@@ -227,6 +230,9 @@ public final class Fx {
         float ap = Math.abs(p), s = Math.signum(p), a1 = Math.min(ap, 1f), a2 = Math.min(ap, 2f);
         float dist = Math.max(w, h) * 3.2f; // camera distance: mild, natural perspective
         float alphaMul = 1f, closeBlur = 0f;
+        // Where the card really is, relative to the middle (styles that place cards themselves
+        // undo this). Home Up's layouts don't space cards evenly, so p * step is only a guess.
+        float natural = mo.hasOffset ? mo.offset : p * step;
 
         // Swipe to close, in the card's own plane before the style places it.
         float d = clamp(mo.close, 0f, 1f);
@@ -278,9 +284,12 @@ public final class Fx {
                 break;
             }
             case ARC: {
-                float pc = clamp(p, -3f, 3f);
+                // The dip grows with distance, but gently past two cards, so a card coming in from
+                // the edge doesn't swoop down from far below.
+                float pc = clamp(p, -3f, 3f), apc = Math.abs(pc);
+                float dip = apc <= 1.5f ? apc * apc : 2.25f + (apc - 1.5f) * 1.2f;
                 m.postRotate(pc * 7f * k);
-                m.postTranslate(0, pc * pc * h * 0.05f * k);
+                m.postTranslate(0, dip * h * 0.045f * k);
                 break;
             }
             case FAN: {
@@ -317,7 +326,7 @@ public final class Fx {
                 turnY(m, (mo.index & 1) == 0 ? 1f : -1f, fold * a1, 0, dist);
                 float cos = (float) Math.cos(Math.toRadians(fold));
                 float x = ap <= 1f ? s * a1 * (w / 2f + w * cos / 2f) : s * (w / 2f + (ap - 0.5f) * w * cos);
-                m.postTranslate(x - p * step, 0);
+                m.postTranslate(x - natural, 0);
                 break;
             }
             case ELASTIC: {
@@ -325,7 +334,7 @@ public final class Fx {
                 float skew = clamp(-mo.vel * 0.035f * k, -0.28f, 0.28f);
                 m.postSkew(skew, 0);
                 m.postScale(1f + Math.abs(skew) * 0.15f, 1f - Math.abs(skew) * 0.25f);
-                m.postTranslate(p * step * speed * 0.07f * k, 0);
+                m.postTranslate(natural * speed * 0.07f * k, 0);
                 break;
             }
             default:
@@ -337,7 +346,7 @@ public final class Fx {
             float inv = 1f - openE;
             switch (cfg.open) {
                 case OPEN_SPREAD: {
-                    m.postTranslate(-p * step * inv, 0);
+                    m.postTranslate(-natural * inv, 0);
                     float sc = 0.9f + 0.1f * openE;
                     m.postScale(sc, sc);
                     r.alpha = ap < 0.5f ? 1f : clamp(openE * 1.6f, 0f, 1f);
@@ -362,7 +371,7 @@ public final class Fx {
                 }
                 case OPEN_DEAL: {
                     m.postRotate(inv * -14f);
-                    m.postTranslate(inv * -(w * 1.6f + Math.abs(p) * step), inv * h * 0.15f);
+                    m.postTranslate(inv * -(w * 1.6f + Math.abs(natural)), inv * h * 0.15f);
                     r.alpha = clamp(openE * 2.5f, 0f, 1f);
                     break;
                 }
