@@ -27,6 +27,12 @@ import java.util.WeakHashMap;
 public final class CardEngine {
 
     /** Says which direct children of the container are cards. */
+    /** One UI's gesture layer, drawn over the real list while Recents opens from an app. */
+    static volatile java.lang.ref.WeakReference<View> gestureLayer = new java.lang.ref.WeakReference<>(null);
+    private long sessionStart, overlayGoneAt = -1;
+    private boolean overlaySeen;
+    private float strength = 1f;
+
     /** Logs every card's geometry each frame to logcat (tag TaskFx), for the debug option. */
     public static volatile boolean trace;
 
@@ -63,6 +69,9 @@ public final class CardEngine {
     /** The task changer just opened: forget the last time, and play the opening if asked. */
     public void newSession(long now, boolean open) {
         openStart = open ? now : -1;
+        sessionStart = now;
+        overlaySeen = false;
+        overlayGoneAt = -1;
         openAt.clear();
         firstSeen.clear();
         iconOwner.clear();
@@ -98,6 +107,9 @@ public final class CardEngine {
         return lo + (g <= 0.5f ? 0f : (x - a[lo]) / g);
     }
 
+    private final float[] vals = new float[9];
+    private static final float[] IDENT = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
     private void styleCard(Card c, View target, Config cfg, float step, boolean vertical, float density) {
         float along = vertical ? c.h : c.w, across = vertical ? c.w : c.h;
         motion.index = c.index;
@@ -108,6 +120,21 @@ public final class CardEngine {
         motion.hasOffset = true;
         Fx.transform(cfg, c.p, along, across, step, vertical, c.e, motion, res);
         res.alpha *= c.fade;
+        // Far cards fade out before One UI recycles them at the edge (styles like Cube still
+        // draw them on screen, and they vanished in one frame when One UI dropped them).
+        float ap = Math.abs(c.p);
+        if (ap > 2.6f) res.alpha *= Math.max(0f, 1f - (ap - 2.6f) / 0.7f);
+        if (strength < 1f) {
+            // Ease the style in: blend from untouched toward the full style.
+            float t = strength;
+            res.matrix.getValues(vals);
+            for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * t;
+            res.matrix.setValues(vals);
+            res.alpha = 1f + (res.alpha - 1f) * t;
+            res.brightness = 1f + (res.brightness - 1f) * t;
+            res.saturation = 1f + (res.saturation - 1f) * t;
+            res.blurPx *= t;
+        }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
         whole.preTranslate(-c.cx, -c.cy);
@@ -256,10 +283,19 @@ public final class CardEngine {
         float ref = vertical ? container.getScrollY() + container.getHeight() / 2f
                 : container.getScrollX() + container.getWidth() / 2f;
         float refRank = rankAt(axis, m, ref, size);
+        // While Home Up's opening still has cards faded in a pile, their drawn positions say
+        // little about order, and ranking against the pile held the front card at 1.4 cards off
+        // centre. Blend from plain distance / card size toward the rank as the cards fade in.
+        float minAlpha = 1f;
+        for (Card c : order) minAlpha = Math.min(minAlpha, c.v.getAlpha()); // not a card being closed
+        float w = Math.max(0f, Math.min(1f, (minAlpha - 0.25f) / 0.65f));
+        w = w * w * (3f - 2f * w);
         for (Card c : cards) {
             float pos = vertical ? c.cy : c.cx;
             int j = order.indexOf(c);
-            c.p = (j >= 0 ? j : rankAt(axis, m, pos, size)) - refRank;
+            float ranked = (j >= 0 ? j : rankAt(axis, m, pos, size)) - refRank;
+            float plain = (pos - ref) / size;
+            c.p = w >= 1f ? ranked : plain + (ranked - plain) * w;
             c.offset = pos - ref;
         }
         // A nominal spacing, for the status line and styles that need a size.
@@ -314,6 +350,23 @@ public final class CardEngine {
             opening = false;
         }
         boolean stillOpening = false;
+        // Opening from an app: One UI's gesture layer covers the list, unstyled. Hold the style
+        // back while it's there and ease it in over 220 ms once it goes, instead of all at once.
+        View gl = gestureLayer.get();
+        boolean overlay = now - sessionStart < 2000 && gl != null && gl.isAttachedToWindow()
+                && gl.isShown() && gl.getAlpha() > 0.01f;
+        if (overlay) {
+            overlaySeen = true;
+            strength = 0f;
+            stillOpening = true;
+        } else if (overlaySeen) {
+            if (overlayGoneAt < 0) overlayGoneAt = now;
+            float t = Math.min(1f, (now - overlayGoneAt) / 220f);
+            strength = t * t * (3f - 2f * t);
+            if (t < 1f) stillOpening = true;
+        } else {
+            strength = 1f;
+        }
         // Cards (and their icons) One UI adds after the first frame fade in instead of popping.
         boolean firstFrame = sessionFrames++ == 0;
 

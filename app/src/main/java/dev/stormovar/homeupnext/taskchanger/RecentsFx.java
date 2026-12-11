@@ -188,10 +188,15 @@ final class RecentsFx implements ViewTreeObserver.OnPreDrawListener {
         // While Recents opens from an app, One UI's gesture layer (com.honeyspace.gesture...) draws
         // its own row of full-screen "cards" holding the shrinking app window. Styling those
         // swapped the side cards for a frame at the hand-over: leave that layer alone.
-        if (g.getClass().getName().contains(".gesture.")) return null;
-        for (int i = 0; i < g.getChildCount(); i++) {
+        boolean gesture = g.getClass().getName().contains(".gesture.");
+        for (int i = 0; i < g.getChildCount() && !gesture; i++) {
             View ch = g.getChildAt(i);
-            if (isCard(ch) && ch.getWidth() >= root.getWidth() * 0.9f && ch.getHeight() >= root.getHeight() * 0.8f) return null;
+            if (isCard(ch) && ch.getWidth() >= root.getWidth() * 0.9f && ch.getHeight() >= root.getHeight() * 0.8f) gesture = true;
+        }
+        if (gesture) {
+            // Remember it, so the real list can wait for it to go before showing its style.
+            CardEngine.gestureLayer = new java.lang.ref.WeakReference<>(g);
+            return null;
         }
         report(g, true);
         return g;
