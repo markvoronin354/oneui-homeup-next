@@ -70,6 +70,8 @@ public final class Fx {
         public boolean hasOffset;
         /** Size along the list of the card nearest the middle, px (0 = unknown). */
         public float refSize;
+        /** The same across the list (card height in a sideways list), px (0 = unknown). */
+        public float refAcross;
 
         void clear() {
             index = 0;
@@ -380,12 +382,15 @@ public final class Fx {
                 }
                 // All faces the size of the middle card, so neighbours One UI draws a little
                 // bigger or smaller still meet it edge to edge.
+                // Height too: One UI's side cards aren't always the same shape as the front one,
+                // and a cube's shared edge has to be the same length on both faces.
                 float face = mo.refSize > 0f ? mo.refSize : w;
-                if (face != w) m.postScale(face / w, face / w);
+                float faceH = mo.refAcross > 0f ? mo.refAcross : h * face / w;
+                if (face != w || faceH != h) m.postScale(face / w, faceH / h);
                 float back = (float) Math.sin(Math.abs(u) * Math.PI) * face * 0.28f * Math.min(k, 1.5f);
                 // One camera for every face (from the face size, not each card's own size), or
                 // the two faces get different perspective and their shared edge splits.
-                float camDist = Math.max(face, h * face / w) * 3.2f;
+                float camDist = Math.max(face, faceH) * 3.2f;
                 cubeFace(m, u * 90f, face, back, natural, camDist);
                 shade = 0.35f + 0.65f * (float) Math.cos(Math.toRadians(u * 90f));
                 break;

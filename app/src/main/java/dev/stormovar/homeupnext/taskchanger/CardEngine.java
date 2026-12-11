@@ -31,7 +31,7 @@ public final class CardEngine {
     static volatile java.lang.ref.WeakReference<View> gestureLayer = new java.lang.ref.WeakReference<>(null);
     private long sessionStart, overlayGoneAt = -1;
     private boolean overlaySeen;
-    private float strength = 1f, refSize;
+    private float strength = 1f, refSize, refAcross;
 
     /** Logs every card's geometry each frame to logcat (tag TaskFx), for the debug option. */
     public static volatile boolean trace;
@@ -119,6 +119,7 @@ public final class CardEngine {
         motion.offset = c.offset;
         motion.hasOffset = true;
         motion.refSize = refSize;
+        motion.refAcross = refAcross;
         Fx.transform(cfg, c.p, along, across, step, vertical, c.e, motion, res);
         res.alpha *= c.fade;
         // Far cards fade out before One UI recycles them at the edge (styles like Cube still
@@ -310,9 +311,9 @@ public final class CardEngine {
                     .append(" step ").append(Math.round(step)).append(vertical ? " V" : " H");
             for (Card c : cards) {
                 View v = c.v;
-                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d tx%.0f ty%.0f s%.2f r%.1f a%.2f cx%.0f p%.2f",
+                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d %dx%d tx%.0f ty%.0f s%.2f r%.1f a%.2f cx%.0f p%.2f",
                         container.indexOfChild(v), Integer.toHexString(System.identityHashCode(v) & 0xfff),
-                        v.getLeft(), v.getTop(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
+                        v.getLeft(), v.getTop(), v.getWidth(), v.getHeight(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
                         v.getRotation(), v.getAlpha(), c.cx, c.p));
             }
             android.util.Log.i("TaskFx", sb.toString()); // One UI Home drops debug-level lines
@@ -355,7 +356,11 @@ public final class CardEngine {
         // frame (taking the nearest card's drawn size jumped 5% halfway through each swipe, when
         // the nearest card changed and One UI draws neighbours a little bigger).
         refSize = 0f;
-        for (Card c : cards) refSize = Math.max(refSize, vertical ? c.v.getHeight() : c.v.getWidth());
+        refAcross = 0f;
+        for (Card c : cards) {
+            refSize = Math.max(refSize, vertical ? c.v.getHeight() : c.v.getWidth());
+            refAcross = Math.max(refAcross, vertical ? c.v.getWidth() : c.v.getHeight());
+        }
         // Opening from an app: One UI's gesture layer covers the list, unstyled. Hold the style
         // back while it's there and ease it in over 220 ms once it goes, instead of all at once.
         View gl = gestureLayer.get();
