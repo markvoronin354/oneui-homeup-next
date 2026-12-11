@@ -43,7 +43,6 @@ public final class CardEngine {
     private static final class Applied {
         final Matrix matrix = new Matrix();
         boolean hasMatrix, turned;  // turned: One UI's thumbnail tilt held at 0
-        double tilt0;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -185,9 +184,19 @@ public final class CardEngine {
      * One UI's Tilt stack fakes a 3D lean inside each thumbnail: TaskSceneView skews its own
      * drawing by {@code tiltRadian} (a keystone in local coordinates). On the 3D cube's left faces
      * that lean is the opposite of the cube's real perspective and cancelled it, so the face
-     * looked flat. The cube sets it to 0 each frame (One UI sets it again as it scrolls) and puts
-     * back the last value One UI used when the card leaves the cube.
+     * looked flat. The cube holds it at 0 (a hook on setTiltRadian catches One UI setting it as it
+     * scrolls) and puts back the last value One UI asked for when the card leaves the cube.
      */
+    /** Thumbnails whose tilt the cube holds at 0, with the last value One UI asked for. */
+    static final Map<View, Double> HELD_TILT = new WeakHashMap<>();
+
+    /** From the TaskSceneView.setTiltRadian hook: One UI sets the lean while it scrolls. */
+    static boolean holdTilt(View thumb, double asked) {
+        if (!HELD_TILT.containsKey(thumb)) return false;
+        HELD_TILT.put(thumb, asked);
+        return true;
+    }
+
     private void untilt(View card) {
         View th = findThumb(card, 0);
         if (th == null) return;
@@ -198,13 +207,14 @@ public final class CardEngine {
             a = new Applied();
             touched.put(card, a);
         }
+        if (HELD_TILT.containsKey(th)) {
+            a.turned = true;
+            return;
+        }
         try {
-            double now = f.getDouble(th);
-            if (now != 0d) {
-                a.tilt0 = now;
-                f.setDouble(th, 0d);
-                th.invalidate();
-            }
+            HELD_TILT.put(th, f.getDouble(th));
+            f.setDouble(th, 0d);
+            th.invalidate();
             a.turned = true;
         } catch (Throwable ignored) {
         }
@@ -214,13 +224,13 @@ public final class CardEngine {
         if (!a.turned) return;
         a.turned = false;
         View th = findThumb(v, 0);
-        java.lang.reflect.Field f = th == null ? null : tiltField(th.getClass());
-        if (f == null) return;
+        if (th == null) return;
+        Double was = HELD_TILT.remove(th);
+        java.lang.reflect.Field f = tiltField(th.getClass());
+        if (f == null || was == null) return;
         try {
-            if (f.getDouble(th) == 0d && a.tilt0 != 0d) {
-                f.setDouble(th, a.tilt0);
-                th.invalidate();
-            }
+            f.setDouble(th, was);
+            th.invalidate();
         } catch (Throwable ignored) {
         }
     }
@@ -341,7 +351,7 @@ public final class CardEngine {
             java.lang.reflect.Field tf = tiltField(th.getClass());
             try {
                 if (tf != null) sb.append(String.format(java.util.Locale.US, " tilt%.4f was%.4f", tf.getDouble(th),
-                        touched.get(v) != null ? touched.get(v).tilt0 : 0d));
+                        HELD_TILT.containsKey(th) ? HELD_TILT.get(th) : Double.NaN));
             } catch (Throwable ignored) {
             }
         }
