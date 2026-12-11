@@ -44,6 +44,8 @@ public final class CardEngine {
         final Matrix matrix = new Matrix();
         boolean hasMatrix, turned;
         float camDist0;
+        // One UI's own scale and translation while the cube owns them, and what we last set.
+        float oneSx, oneSy, oneTx, ourSx, ourSy, ourTx;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -204,32 +206,41 @@ public final class CardEngine {
         float deg = cube[0], f = cube[1], fH = cube[2], xs = cube[3], z = cube[4], dist = cube[5];
         double th = Math.toRadians(deg);
         float sin = (float) Math.sin(th), cos = (float) Math.cos(th);
-        float sx = v.getScaleX(), sy = v.getScaleY();
-        if (sx == 0f || sy == 0f || f == 0f) return;
+        if (!a.turned) {
+            a.turned = true;
+            a.camDist0 = v.getCameraDistance();
+            a.oneSx = v.getScaleX();
+            a.oneSy = v.getScaleY();
+            a.oneTx = v.getTranslationX();
+        }
+        whole.reset();
+        if (f == 0f || cos <= 0f) return;
         float px = v.getPivotX();
         float denP = dist + z + f * sin * (px - w / 2f);      // depth at the pivot's column
         float numP = dist * (xs + f * cos * (px - w / 2f));
         float alpha = numP / denP;
         float beta = dist * f * cos - alpha * f * sin;
+        // The view's own 3D turn (camera at its pivot) matches the cube when its scale and
+        // camera distance are these; no animation matrix at all, which HWUI drew flat on the
+        // left face whenever one was set, perspective or not.
+        float sx = beta / (denP * cos);
+        float sy = dist * fH / denP;
         float camPx = denP * sx / f;
-        if (!a.turned) {
-            a.turned = true;
-            a.camDist0 = v.getCameraDistance();
-        }
+        float ref = c.cx - c.offset;
+        float tx = ref + alpha - v.getLeft() - px;
+        sx = a.oneSx + (sx - a.oneSx) * t;
+        sy = a.oneSy + (sy - a.oneSy) * t;
+        tx = a.oneTx + (tx - a.oneTx) * t;
         float dpi = v.getResources().getDisplayMetrics().densityDpi;
         v.setCameraDistance(camPx * dpi / 72f);
         v.setRotationY(deg);
-        float ref = c.cx - c.offset;
-        float P = v.getLeft() + px + v.getTranslationX();
-        float Q = v.getTop() + v.getPivotY() + v.getTranslationY();
-        float ax = beta / (denP * sx * cos), cx0 = ref + alpha - ax * P;
-        float dy = dist * fH / (denP * sy), ey = c.cy - dy * Q;
-        // Eased in with the style: untouched (identity) at strength 0.
-        ax = 1f + (ax - 1f) * t;
-        cx0 *= t;
-        dy = 1f + (dy - 1f) * t;
-        ey *= t;
-        whole.setValues(new float[]{ax, 0, cx0, 0, dy, ey, 0, 0, 1});
+        v.setScaleX(sx);
+        v.setScaleY(sy);
+        v.setTranslationX(tx);
+        a.ourSx = v.getScaleX();
+        a.ourSy = v.getScaleY();
+        a.ourTx = v.getTranslationX();
+        whole.reset();
     }
 
     private void unturn(View v, Applied a) {
@@ -237,6 +248,10 @@ public final class CardEngine {
         a.turned = false;
         v.setRotationY(0f);
         v.setCameraDistance(a.camDist0);
+        // Give One UI back its own values, unless it set new ones meanwhile.
+        if (v.getScaleX() == a.ourSx) v.setScaleX(a.oneSx);
+        if (v.getScaleY() == a.ourSy) v.setScaleY(a.oneSy);
+        if (v.getTranslationX() == a.ourTx) v.setTranslationX(a.oneTx);
     }
 
     private final float[] corners = new float[8];
@@ -381,10 +396,25 @@ public final class CardEngine {
     }
 
     private void measure(View v, Card c) {
+        c.v = v;
+        Applied a = touched.get(v);
+        if (a != null && a.turned) {
+            // The cube owns this card's scale and translationX: read One UI's own values, which
+            // it may have set again since (then the view no longer holds what we set).
+            if (v.getScaleX() != a.ourSx) a.oneSx = v.getScaleX();
+            if (v.getScaleY() != a.ourSy) a.oneSy = v.getScaleY();
+            if (v.getTranslationX() != a.ourTx) a.oneTx = v.getTranslationX();
+            // Turned about its pivot, the pivot stays put: that's the centre One UI places.
+            c.cx = v.getLeft() + v.getPivotX() + a.oneTx;
+            c.cy = v.getTop() + v.getPivotY() + v.getTranslationY();
+            c.w = v.getWidth() * Math.abs(a.oneSx);
+            c.h = v.getHeight() * Math.abs(a.oneSy);
+            c.push = 0f;
+            return;
+        }
         pt[0] = v.getWidth() / 2f;
         pt[1] = v.getHeight() / 2f;
         v.getMatrix().mapPoints(pt);
-        c.v = v;
         c.cx = v.getLeft() + pt[0];
         c.cy = v.getTop() + pt[1];
         c.w = v.getWidth() * Math.abs(v.getScaleX());
