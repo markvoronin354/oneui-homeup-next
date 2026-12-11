@@ -69,6 +69,7 @@ public final class CardEngine {
     /** The task changer just opened: forget the last time, and play the opening if asked. */
     public void newSession(long now, boolean open) {
         envLogged = false;
+        exp = readExp();
         openStart = open ? now : -1;
         sessionStart = now;
         overlaySeen = false;
@@ -146,6 +147,7 @@ public final class CardEngine {
         }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
+        if (replace && (exp & 2) != 0 && c.p < 0f) whole.postTranslate(0, 600);
         if (replace) {
             // Untransformed card (its own coordinates, centred) -> the style -> the container,
             // then cancel One UI's transform, which RenderNode applies after ours:
@@ -176,6 +178,17 @@ public final class CardEngine {
 
     private final float[] corners = new float[8];
     private int overwrites;
+    /** Debug experiments, from adb: setprop debug.taskfx.exp N (1 no colour effects, 2 drop left cards 600 px). */
+    private static int exp;
+
+    private static int readExp() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            return (Integer) sp.getMethod("getInt", String.class, int.class).invoke(null, "debug.taskfx.exp", 0);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
 
     /** Something else (One UI, a running view Animation) replaced the matrix we set. */
     private boolean overwritten(View v, Applied a) {
@@ -242,7 +255,13 @@ public final class CardEngine {
         corners[4] = 0; corners[5] = h; corners[6] = w; corners[7] = h;
         t.mapPoints(corners);
         android.view.animation.Animation an = v.getAnimation();
-        StringBuilder sb = new StringBuilder("cube ow").append(overwrites)
+        Matrix live = v.getAnimationMatrix();
+        float[] lv = new float[9];
+        if (live != null) live.getValues(lv);
+        StringBuilder sb = new StringBuilder("cube exp").append(exp).append(" ow").append(overwrites)
+                .append(" fx").append(v.getRenderEffect() != null ? 1 : 0).append(" z").append(Math.round(v.getZ()))
+                .append(String.format(java.util.Locale.US, " am[%.3f %.3f %.0f; %.3f %.3f %.0f; %.6f %.6f %.3f]",
+                        lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], lv[8]))
                 .append(an != null ? " anim " + an.getClass().getName() : "")
                 .append(" p").append(String.format(java.util.Locale.US, "%.2f", c.p))
                 .append(" cx").append(Math.round(c.cx)).append(" off").append(Math.round(c.offset));
@@ -637,6 +656,7 @@ public final class CardEngine {
         int qb = Math.round(r.brightness * 64), qs = Math.round(r.saturation * 64),
                 qa = Math.round(r.alpha * 64), qr = Math.round(r.blurPx * density * 2);
         long key = ((long) qb << 48) | ((long) qs << 32) | ((long) qa << 16) | (qr & 0xFFFF);
+        if ((exp & 1) != 0) key = ((long) 64 << 48) | ((long) 64 << 32) | ((long) 64 << 16);
         if (key == a.effectKey) return;
         a.effectKey = key;
         boolean plain = qb == 64 && qs == 64 && qa == 64 && qr == 0;
