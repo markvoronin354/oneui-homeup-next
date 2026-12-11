@@ -42,7 +42,7 @@ public final class CardEngine {
 
     private static final class Applied {
         final Matrix matrix = new Matrix();
-        boolean hasMatrix;
+        boolean hasMatrix, mirrored;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -69,7 +69,6 @@ public final class CardEngine {
     /** The task changer just opened: forget the last time, and play the opening if asked. */
     public void newSession(long now, boolean open) {
         envLogged = false;
-        exp = readExp();
         openStart = open ? now : -1;
         sessionStart = now;
         overlaySeen = false;
@@ -147,7 +146,6 @@ public final class CardEngine {
         }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
-        if (replace && (exp & 2) != 0 && c.p < 0f) whole.postTranslate(0, 600);
         if (replace) {
             // Untransformed card (its own coordinates, centred) -> the style -> the container,
             // then cancel One UI's transform, which RenderNode applies after ours:
@@ -155,8 +153,6 @@ public final class CardEngine {
             View v = c.v;
             whole.preTranslate(-v.getWidth() / 2f, -v.getHeight() / 2f);
             whole.postTranslate(c.cx, c.cy);
-            if ((exp & 8) != 0 && c.p < 0f) whole.preScale(-1f, 1f, v.getWidth() / 2f, 0f);
-            if ((exp & 16) != 0) v.setRotationY(c.p < 0f ? 30f : 0f);
             if (v.getMatrix().invert(own)) whole.preConcat(own);
             whole.preTranslate(-v.getLeft(), -v.getTop());
             if (strength < 1f) {
@@ -164,17 +160,11 @@ public final class CardEngine {
                 for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * strength;
                 whole.setValues(vals);
             }
-            if ((exp & 4) != 0) {
-                whole.getValues(vals);
-                float n = vals[8];
-                if (n != 0f) for (int i = 0; i < 9; i++) vals[i] /= n;
-                whole.setValues(vals);
-            }
-            if ((exp & 16) != 0 && c.p < 0f) whole.reset();
         } else {
             whole.preTranslate(-c.cx, -c.cy);
             whole.postTranslate(c.cx, c.cy);
         }
+        applyingCard = target == c.v;
         apply(target, whole, res, density);
         if (trace && replace) {
             traceCorners(c);
@@ -187,16 +177,6 @@ public final class CardEngine {
 
     private final float[] corners = new float[8];
     private int overwrites;
-    /** Debug experiments, from adb: setprop debug.taskfx.exp N (1 no colour effects, 2 drop left cards 600 px, 4 matrix scaled to m22 = 1, 8 left cards mirrored, 16 left cards: rotationY 30 instead of the matrix). */
-    private static int exp;
-
-    private static int readExp() {
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            return (Integer) sp.getMethod("getInt", String.class, int.class).invoke(null, "debug.taskfx.exp", 0);
-        } catch (Throwable t) {
-            return 0;
-        }
     }
 
     /** Something else (One UI, a running view Animation) replaced the matrix we set. */
@@ -267,7 +247,7 @@ public final class CardEngine {
         Matrix live = v.getAnimationMatrix();
         float[] lv = new float[9];
         if (live != null) live.getValues(lv);
-        StringBuilder sb = new StringBuilder("cube exp").append(exp).append(" ow").append(overwrites)
+        StringBuilder sb = new StringBuilder("cube ow").append(overwrites)
                 .append(" fx").append(touched.get(v) != null && touched.get(v).effectKey != (((long) 64 << 48) | ((long) 64 << 32) | ((long) 64 << 16)) ? 1 : 0).append(" z").append(Math.round(v.getZ()))
                 .append(String.format(java.util.Locale.US, " am[%.3f %.3f %.0f; %.3f %.3f %.0f; %.6f %.6f %.3f]",
                         lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], lv[8]))
@@ -634,6 +614,32 @@ public final class CardEngine {
         return best;
     }
 
+    private boolean applyingCard;
+
+    /**
+     * HWUI draws a card flat (its perspective dropped) when the animation matrix's x perspective
+     * term is negative, i.e. the card's right edge is the near one: the left face of the 3D cube,
+     * right-hand cards in Cover flow. Such a card is drawn mirrored instead (which flips the
+     * term's sign and draws fine) and its children are mirrored back, so the content reads
+     * normally.
+     */
+    private void setMirrored(View v, Applied a, boolean on) {
+        if (a.mirrored == on) return;
+        a.mirrored = on;
+        if (!(v instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (on) {
+                Matrix f = new Matrix();
+                f.setScale(-1f, 1f, ch.getWidth() / 2f, 0f);
+                ch.setAnimationMatrix(f);
+            } else {
+                ch.setAnimationMatrix(null);
+            }
+        }
+    }
+
     private void apply(View v, Matrix inContainer, Fx.Result r, float density) {
         Applied a = touched.get(v);
         if (a == null) {
@@ -649,6 +655,16 @@ public final class CardEngine {
         // UI does, in the parent's coordinates: no conjugation. (1.1.1-1.2.1 conjugated by the
         // card's transform, which applied One UI's side-card scale twice and kept the 3D cube's
         // faces from meeting.)
+        boolean mirror = false;
+        if (applyingCard && v instanceof ViewGroup) {
+            viewMat.getValues(vals);
+            if (vals[6] < -1e-7f) {
+                mirror = true;
+                // Flip about the card's pivot, where One UI's scale is centred, so the two commute.
+                viewMat.preScale(-1f, 1f, v.getPivotX() + v.getTranslationX(), 0f);
+            }
+        }
+        setMirrored(v, a, mirror);
         if (viewMat.isIdentity()) {
             if (a.hasMatrix) {
                 v.setAnimationMatrix(null);
@@ -665,7 +681,6 @@ public final class CardEngine {
         int qb = Math.round(r.brightness * 64), qs = Math.round(r.saturation * 64),
                 qa = Math.round(r.alpha * 64), qr = Math.round(r.blurPx * density * 2);
         long key = ((long) qb << 48) | ((long) qs << 32) | ((long) qa << 16) | (qr & 0xFFFF);
-        if ((exp & 1) != 0) key = ((long) 64 << 48) | ((long) 64 << 32) | ((long) 64 << 16);
         if (key == a.effectKey) return;
         a.effectKey = key;
         boolean plain = qb == 64 && qs == 64 && qa == 64 && qr == 0;
@@ -713,6 +728,7 @@ public final class CardEngine {
         Applied a = touched.remove(v);
         if (a == null) return;
         if (a.hasMatrix) v.setAnimationMatrix(null);
+        setMirrored(v, a, false);
         if (a.effectKey != Long.MIN_VALUE) v.setRenderEffect(null);
     }
 
