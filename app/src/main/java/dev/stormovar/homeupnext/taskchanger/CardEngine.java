@@ -82,7 +82,10 @@ public final class CardEngine {
     /** Fractional rank of position {@code x} among sorted positions {@code a[0..m)}. */
     private static float rankAt(float[] a, int m, float x, float size) {
         if (m == 1) return (x - a[0]) / size;
-        float floor = size * 0.15f;
+        // Past either end, count in at least 0.6 card per card: in a stack the end gap can be a
+        // tenth of a card, and a card One UI is still sliding in from outside the list would
+        // otherwise read as several cards away and get a big tilt for a moment.
+        float floor = size * 0.6f;
         if (x <= a[0]) return (x - a[0]) / Math.max(a[1] - a[0], floor);
         if (x >= a[m - 1]) return (m - 1) + (x - a[m - 1]) / Math.max(a[m - 1] - a[m - 2], floor);
         int lo = 0, hi = m - 1;
@@ -266,7 +269,7 @@ public final class CardEngine {
                         v.getLeft(), v.getTop(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
                         v.getRotation(), v.getAlpha(), c.cx, c.p));
             }
-            android.util.Log.d("TaskFx", sb.toString());
+            android.util.Log.i("TaskFx", sb.toString()); // One UI Home drops debug-level lines
         }
 
         // Swipe speed in cards per second (+ = cards moving right or down), from the card nearest
