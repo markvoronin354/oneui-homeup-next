@@ -66,10 +66,13 @@ public class SettingsActivity extends Activity {
         settingsBox = box;
 
         box.addView(sectionLabel("Style"));
-        box.addView(picker(Config.STYLE, Fx.COVER_FLOW, Fx.STYLE_NAMES, Fx.STYLE_HINTS, false));
+        box.addView(picker(Config.STYLE, Fx.COVER_FLOW, Fx.STYLE_NAMES, Fx.STYLE_HINTS, null));
 
         box.addView(sectionLabel("Opening"));
-        box.addView(picker(Config.OPEN, Fx.OPEN_SPREAD, Fx.OPEN_NAMES, Fx.OPEN_HINTS, true));
+        box.addView(picker(Config.OPEN, Fx.OPEN_SPREAD, Fx.OPEN_NAMES, Fx.OPEN_HINTS, () -> preview.replay()));
+
+        box.addView(sectionLabel("Swipe to close"));
+        box.addView(picker(Config.CLOSE, Fx.CLOSE_SHRINK, Fx.CLOSE_NAMES, Fx.CLOSE_HINTS, () -> preview.demoClose()));
 
         box.addView(sectionLabel("Effects"));
         List<View> fx = new ArrayList<>();
@@ -79,6 +82,8 @@ public class SettingsActivity extends Activity {
                 v -> v == 0 ? "All cards stay bright" : "Cards darken as they move away from the middle"));
         fx.add(slider("Blur side cards", Config.BLUR, 0, 24, 0, " dp",
                 v -> v == 0 ? "No blur" : "Only the middle card stays sharp"));
+        fx.add(switchRow("Swing with the swipe", "Cards hang from a pin and swing as you scroll, then settle",
+                Config.SWAY, false));
         fx.add(switchRow("Black and white side cards", "Colour drains from cards away from the middle", Config.MONO, false));
         fx.add(switchRow("Move icons with their cards", "App icons and labels above a card follow its style",
                 Config.SATELLITES, true));
@@ -94,7 +99,7 @@ public class SettingsActivity extends Activity {
         box.addView(resetButton(), lp(-1, dp(64), 28));
 
         TextView foot = M3.text(this, "Works on top of any Home Up layout (Tilt stack, Grid, Vertical list, Slim list) and "
-                + "One UI's default. Changes apply the next time the task changer opens.\nDrag the preview to scroll it.",
+                + "One UI's default. Changes apply the next time the task changer opens.\nDrag the preview to scroll it, or swipe its middle card up to try the close effect.",
                 13, 400, col.onSurfaceVariant);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(0, 1.25f);
@@ -269,7 +274,7 @@ public class SettingsActivity extends Activity {
     // ---- pickers --------------------------------------------------------------------------------
 
     /** Tiles, two per row; the chosen one is filled. */
-    private View picker(String key, int def, String[] names, String[] hints, boolean replayOnPick) {
+    private View picker(String key, int def, String[] names, String[] hints, Runnable onPick) {
         LinearLayout g = new LinearLayout(this);
         g.setOrientation(LinearLayout.VERTICAL);
         List<Runnable> paints = new ArrayList<>();
@@ -318,7 +323,7 @@ public class SettingsActivity extends Activity {
                     for (Runnable p : paints) p.run();
                     for (Runnable rr : refreshers) rr.run();
                     changed();
-                    if (replayOnPick) preview.replay();
+                    if (onPick != null) onPick.run();
                 });
                 // A little give when pressed; the tile keeps its group shape.
                 tile.setOnTouchListener((v, e) -> {

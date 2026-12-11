@@ -20,10 +20,11 @@ public final class Fx {
     // ---- styles ---------------------------------------------------------------------------------
 
     public static final int NONE = 0, COVER_FLOW = 1, CAROUSEL = 2, CUBE = 3, ARC = 4, FAN = 5,
-            DEPTH = 6, WAVE = 7, TUMBLE = 8, SPIRAL = 9;
+            DEPTH = 6, WAVE = 7, TUMBLE = 8, SPIRAL = 9, ACCORDION = 10, ELASTIC = 11;
 
     public static final String[] STYLE_NAMES = {
             "None", "Cover flow", "Carousel", "Cube", "Arc", "Fan", "Depth", "Wave", "Tumble", "Spiral",
+            "Accordion", "Elastic",
     };
     public static final String[] STYLE_HINTS = {
             "One UI's own layout, untouched",
@@ -36,7 +37,68 @@ public final class Fx {
             "Cards bob up and down on a wave as you scroll",
             "Side cards tip back like a flip chart",
             "Cards twist around their centre as they pass",
+            "Side cards fold up in a zigzag, like a folding screen",
+            "Cards stretch apart and lean into a fast swipe, then spring back",
     };
+
+    // ---- swipe to close -------------------------------------------------------------------------
+
+    public static final int CLOSE_NONE = 0, CLOSE_SHRINK = 1, CLOSE_SPIN = 2, CLOSE_FLING = 3, CLOSE_DISSOLVE = 4;
+
+    public static final String[] CLOSE_NAMES = {"None", "Shrink", "Spin away", "Fling back", "Dissolve"};
+    public static final String[] CLOSE_HINTS = {
+            "The card slides away as One UI shows it",
+            "The card shrinks and fades as you push it away",
+            "The card spins and shrinks on its way out",
+            "The card tips back into the distance",
+            "The card blurs and fades into nothing",
+    };
+
+    /** Per-card motion the hook measures: list position, swipe speed, sway and swipe-to-close. */
+    public static final class Motion {
+        /** The card's place in the list, for styles that alternate (Accordion). */
+        public int index;
+        /** Scroll speed in cards per second, + = cards moving right (or down). */
+        public float vel;
+        /** Sway angle in degrees (see {@link Sway}). */
+        public float sway;
+        /** 0..1 how far the card has been pushed away to close it. */
+        public float close;
+
+        void clear() {
+            index = 0;
+            vel = sway = close = 0f;
+        }
+    }
+
+    private static final Motion STILL = new Motion();
+
+    /**
+     * Cards hang from a pin above their top edge and swing against the swipe, then settle: a
+     * damped spring driven by the scroll speed.
+     */
+    public static final class Sway {
+        public float angle, speed; // degrees, degrees/s
+
+        public void step(float vel, float dt, int intensity) {
+            dt = Math.min(dt, 0.05f);
+            float target = clamp(-vel * 2.6f * intensity / 100f, -26f, 26f);
+            for (int i = 0; i < 4; i++) {
+                float h = dt / 4;
+                speed += (120f * (target - angle) - 9f * speed) * h;
+                angle += speed * h;
+            }
+            if (target == 0 && Math.abs(angle) < 0.01f && Math.abs(speed) < 0.05f) angle = speed = 0;
+        }
+
+        public boolean settled() {
+            return angle == 0 && speed == 0;
+        }
+
+        public void reset() {
+            angle = speed = 0;
+        }
+    }
 
     // ---- opening animations ---------------------------------------------------------------------
 
@@ -147,6 +209,12 @@ public final class Fx {
      */
     public static void transform(Config cfg, float p, float w, float h, float step, boolean vertical,
                                  float openE, Result r) {
+        transform(cfg, p, w, h, step, vertical, openE, STILL, r);
+    }
+
+    /** As above, with the card's measured motion (index, swipe speed, sway, swipe-to-close). */
+    public static void transform(Config cfg, float p, float w, float h, float step, boolean vertical,
+                                 float openE, Motion mo, Result r) {
         Matrix m = r.matrix;
         m.reset();
         r.brightness = 1f;
@@ -158,6 +226,37 @@ public final class Fx {
         float k = cfg.intensity / 100f;
         float ap = Math.abs(p), s = Math.signum(p), a1 = Math.min(ap, 1f), a2 = Math.min(ap, 2f);
         float dist = Math.max(w, h) * 3.2f; // camera distance: mild, natural perspective
+        float alphaMul = 1f, closeBlur = 0f;
+
+        // Swipe to close, in the card's own plane before the style places it.
+        float d = clamp(mo.close, 0f, 1f);
+        if (d > 0f) {
+            switch (cfg.close) {
+                case CLOSE_SHRINK:
+                    m.postScale(1f - 0.5f * d, 1f - 0.5f * d);
+                    alphaMul *= 1f - 0.6f * d;
+                    break;
+                case CLOSE_SPIN:
+                    m.postRotate(((mo.index & 1) == 0 ? 1f : -1f) * d * 55f);
+                    m.postScale(1f - 0.35f * d, 1f - 0.35f * d);
+                    break;
+                case CLOSE_FLING:
+                    turnX(m, -1f, d * 60f, 0, dist);
+                    m.postScale(1f - 0.25f * d, 1f - 0.25f * d);
+                    alphaMul *= 1f - 0.4f * d;
+                    break;
+                case CLOSE_DISSOLVE:
+                    m.postScale(1f + 0.12f * d, 1f + 0.12f * d);
+                    closeBlur = 28f * d;
+                    alphaMul *= 1f - 0.8f * d;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        // Sway: hung from a pin just above the card's top edge.
+        if (cfg.sway && mo.sway != 0f) m.postRotate(mo.sway, 0, -h / 2f - h * 0.15f);
 
         switch (cfg.style) {
             case COVER_FLOW: {
@@ -211,6 +310,24 @@ public final class Fx {
                 m.postScale(sc, sc);
                 break;
             }
+            case ACCORDION: {
+                // Neighbours fold the opposite way, so their shared edges meet in a zigzag, and the
+                // folded cards close up next to the middle one.
+                float fold = 68f * Math.min(k, 1.3f);
+                turnY(m, (mo.index & 1) == 0 ? 1f : -1f, fold * a1, 0, dist);
+                float cos = (float) Math.cos(Math.toRadians(fold));
+                float x = ap <= 1f ? s * a1 * (w / 2f + w * cos / 2f) : s * (w / 2f + (ap - 0.5f) * w * cos);
+                m.postTranslate(x - p * step, 0);
+                break;
+            }
+            case ELASTIC: {
+                float speed = Math.min(Math.abs(mo.vel), 8f);
+                float skew = clamp(-mo.vel * 0.035f * k, -0.28f, 0.28f);
+                m.postSkew(skew, 0);
+                m.postScale(1f + Math.abs(skew) * 0.15f, 1f - Math.abs(skew) * 0.25f);
+                m.postTranslate(p * step * speed * 0.07f * k, 0);
+                break;
+            }
             default:
                 break;
         }
@@ -259,6 +376,8 @@ public final class Fx {
         r.brightness = 1f - cfg.dim / 100f * far;
         if (cfg.mono) r.saturation = 1f - a1;
         if (cfg.blur > 0) r.blurPx = cfg.blur * a1; // dp, the caller converts
+        r.blurPx = Math.max(r.blurPx, closeBlur);
+        r.alpha *= alphaMul;
 
         if (vertical) {
             // The horizontal transform, turned a quarter turn: x (scroll axis) becomes y.

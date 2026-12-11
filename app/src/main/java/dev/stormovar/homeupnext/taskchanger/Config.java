@@ -24,11 +24,15 @@ public final class Config {
     public static final String BLUR = "blur";             // dp, 0..24
     public static final String MONO = "mono";             // side cards in black and white
     public static final String SATELLITES = "satellites"; // move icons/labels with their card
+    public static final String CLOSE = "close";           // swipe-to-close effect
+    public static final String SWAY = "sway";             // cards swing with the swipe
     public static final String DEBUG = "debug";
 
     public boolean enabled = true;
     public int style = Fx.COVER_FLOW;
     public int open = Fx.OPEN_SPREAD;
+    public int close = Fx.CLOSE_SHRINK;
+    public boolean sway = false;
     public int intensity = 100, dim = 25, blur = 0;
     public boolean mono = false, satellites = true, debug = false;
 
@@ -43,6 +47,8 @@ public final class Config {
         c.mono = p.getBoolean(MONO, c.mono);
         c.satellites = p.getBoolean(SATELLITES, c.satellites);
         c.debug = p.getBoolean(DEBUG, c.debug);
+        c.close = p.getInt(CLOSE, c.close);
+        c.sway = p.getBoolean(SWAY, c.sway);
         return c;
     }
 
@@ -58,6 +64,8 @@ public final class Config {
         c.mono = b.getBoolean(MONO, c.mono);
         c.satellites = b.getBoolean(SATELLITES, c.satellites);
         c.debug = b.getBoolean(DEBUG, c.debug);
+        c.close = b.getInt(CLOSE, c.close);
+        c.sway = b.getBoolean(SWAY, c.sway);
         return c;
     }
 
@@ -72,6 +80,8 @@ public final class Config {
         b.putBoolean(MONO, mono);
         b.putBoolean(SATELLITES, satellites);
         b.putBoolean(DEBUG, debug);
+        b.putInt(CLOSE, close);
+        b.putBoolean(SWAY, sway);
         return b;
     }
 
@@ -87,6 +97,6 @@ public final class Config {
 
     /** True when anything at all would change on screen. */
     public boolean active() {
-        return enabled && (style != Fx.NONE || open != Fx.OPEN_NONE || dim > 0 || blur > 0 || mono);
+        return enabled && (style != Fx.NONE || open != Fx.OPEN_NONE || close != Fx.CLOSE_NONE || sway || dim > 0 || blur > 0 || mono);
     }
 }

@@ -36,7 +36,9 @@ public final class PreviewView extends FrameLayout implements ViewTreeObserver.O
     private final int cardW, cardH, step, iconSize;
     private Config cfg = new Config();
     private float lastX, downX, downScroll;
-    private boolean dragging;
+    private boolean dragging, closing;
+    private float downY;
+    private ValueAnimator closeAnim;
     private VelocityTracker vt;
     private ValueAnimator settle;
 
@@ -99,6 +101,30 @@ public final class PreviewView extends FrameLayout implements ViewTreeObserver.O
         row.postInvalidateOnAnimation();
     }
 
+    /** The card in the middle and its icon. */
+    private View[] middle() {
+        int i = Math.round(row.getScrollX() / (float) step);
+        i = Math.max(0, Math.min(APPS.length - 1, i));
+        return new View[]{row.getChildAt(i * 2), row.getChildAt(i * 2 + 1)};
+    }
+
+    private void push(float ty) {
+        for (View v : middle()) v.setTranslationY(ty);
+        row.invalidate();
+    }
+
+    /** Shows the swipe-to-close effect: the middle card goes most of the way up and comes back. */
+    public void demoClose() {
+        if (closeAnim != null) closeAnim.cancel();
+        if (settle != null) settle.cancel();
+        row.scrollTo(Math.round(row.getScrollX() / (float) step) * step, 0);
+        closeAnim = ValueAnimator.ofFloat(0f, -0.8f * cardH, -0.8f * cardH, 0f);
+        closeAnim.setDuration(1300);
+        closeAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        closeAnim.addUpdateListener(a -> push((float) a.getAnimatedValue()));
+        closeAnim.start();
+    }
+
     @Override
     public boolean onPreDraw() {
         Config c = cfg;
@@ -132,6 +158,10 @@ public final class PreviewView extends FrameLayout implements ViewTreeObserver.O
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (settle != null) settle.cancel();
+                if (closeAnim != null) closeAnim.cancel();
+                push(0f);
+                closing = false;
+                downY = e.getY();
                 downX = lastX = e.getX();
                 downScroll = row.getScrollX();
                 dragging = false;
@@ -140,6 +170,17 @@ public final class PreviewView extends FrameLayout implements ViewTreeObserver.O
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 if (vt != null) vt.addMovement(e);
+                float dy = e.getY() - downY;
+                if (!dragging && !closing && dy < -6 * dp && Math.abs(dy) > Math.abs(e.getX() - downX)) {
+                    // Swiping the middle card up: try the swipe-to-close effect (it comes back).
+                    closing = true;
+                    ViewGroup p = (ViewGroup) getParent();
+                    if (p != null) p.requestDisallowInterceptTouchEvent(true);
+                }
+                if (closing) {
+                    push(Math.min(0f, dy));
+                    return true;
+                }
                 if (!dragging && Math.abs(e.getX() - downX) > 6 * dp) {
                     dragging = true;
                     ViewGroup p = (ViewGroup) getParent();
@@ -158,6 +199,21 @@ public final class PreviewView extends FrameLayout implements ViewTreeObserver.O
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                if (closing) {
+                    closing = false;
+                    if (vt != null) {
+                        vt.recycle();
+                        vt = null;
+                    }
+                    float from = middle()[0].getTranslationY();
+                    if (closeAnim != null) closeAnim.cancel();
+                    closeAnim = ValueAnimator.ofFloat(from, 0f);
+                    closeAnim.setInterpolator(new M3.Spring(0.7f, 260f));
+                    closeAnim.setDuration(new M3.Spring(0.7f, 260f).durationMs);
+                    closeAnim.addUpdateListener(a -> push((float) a.getAnimatedValue()));
+                    closeAnim.start();
+                    return true;
+                }
                 float v = 0;
                 if (vt != null) {
                     vt.addMovement(e);

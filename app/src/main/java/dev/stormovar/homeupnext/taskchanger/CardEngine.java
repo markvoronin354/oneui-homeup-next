@@ -43,6 +43,11 @@ public final class CardEngine {
     private final float[] pt = new float[2];
     private final Map<View, Integer> openRank = new HashMap<>();
     private long openStart = -1;
+    private final Fx.Motion motion = new Fx.Motion();
+    private final Fx.Sway sway = new Fx.Sway();
+    private float vel, lastScroll;
+    private long lastNs;
+    private final Matrix own = new Matrix(), ownInv = new Matrix();
     private int lastCards;
     private boolean lastVertical;
     private float lastStep;
@@ -50,6 +55,10 @@ public final class CardEngine {
     public void startOpen(long now) {
         openStart = now;
         openRank.clear();
+        // A fresh look: no leftover speed or sway from the last time.
+        vel = 0;
+        lastNs = 0;
+        sway.reset();
     }
 
     public boolean opening(Config cfg, long now) {
@@ -72,6 +81,8 @@ public final class CardEngine {
         View v;
         float cx, cy, w, h; // centre in the container's content coordinates, visual size
         float p;
+        float push;         // the card's own translation across the list (swipe to close)
+        int index;
     }
 
     private final List<Card> cards = new ArrayList<>();
@@ -91,6 +102,7 @@ public final class CardEngine {
         c.cy = v.getTop() + pt[1];
         c.w = v.getWidth() * Math.abs(v.getScaleX());
         c.h = v.getHeight() * Math.abs(v.getScaleY());
+        c.push = 0f;
     }
 
     /**
@@ -109,6 +121,7 @@ public final class CardEngine {
             if (test.isCard(ch)) {
                 Card c = card(cards.size());
                 measure(ch, c);
+                c.index = cards.size();
                 cards.add(c);
             } else if (cfg.satellites) {
                 if (others == null) others = new ArrayList<>();
@@ -151,6 +164,41 @@ public final class CardEngine {
                 : container.getScrollX() + container.getWidth() / 2f;
         for (Card c : cards) c.p = ((vertical ? c.cy : c.cx) - ref) / step;
 
+        // Swipe speed in cards per second (+ = cards moving right or down), smoothed.
+        float scroll = vertical ? container.getScrollY() : container.getScrollX();
+        long ns = System.nanoTime();
+        if (lastNs != 0) {
+            float dt = (ns - lastNs) / 1e9f;
+            if (dt > 0f && dt < 0.1f) {
+                float inst = -(scroll - lastScroll) / step / dt;
+                vel += (inst - vel) * Math.min(1f, dt * 16f);
+                if (inst == 0f && Math.abs(vel) < 0.02f) vel = 0f;
+                if (cfg.sway) sway.step(vel, dt, cfg.intensity);
+            }
+        }
+        lastNs = ns;
+        lastScroll = scroll;
+        if (!cfg.sway) sway.reset();
+
+        // Swipe to close: a card pushed across the list (up, or sideways in a vertical list),
+        // measured against the median so a layout that offsets every card doesn't count.
+        float[] push = new float[cards.size()];
+        for (int i = 0; i < push.length; i++) {
+            View v = cards.get(i).v;
+            push[i] = vertical ? v.getTranslationX() : v.getTranslationY();
+        }
+        float[] sorted = push.clone();
+        Arrays.sort(sorted);
+        float median = sorted.length >= 3 ? sorted[sorted.length / 2] : 0f;
+        for (int i = 0; i < push.length; i++) {
+            float off = push[i] - median;
+            Card c = cards.get(i);
+            float across = vertical ? c.w : c.h;
+            // Horizontal lists close upward; vertical ones either way.
+            float amount = vertical ? Math.abs(off) : -off;
+            c.push = amount > 0f ? Math.min(1f, amount / Math.max(1f, across * 0.9f)) : 0f;
+        }
+
         // Opening: rank cards by distance from the middle when it starts.
         boolean opening = openStart >= 0;
         if (opening && openRank.isEmpty()) {
@@ -172,7 +220,11 @@ public final class CardEngine {
                 e = Fx.openProgress(cfg, since, rank == null ? 0 : rank);
             }
             float along = vertical ? c.h : c.w, across = vertical ? c.w : c.h;
-            Fx.transform(cfg, c.p, along, across, step, vertical, e, res);
+            motion.index = c.index;
+            motion.vel = vel;
+            motion.sway = sway.angle;
+            motion.close = c.push;
+            Fx.transform(cfg, c.p, along, across, step, vertical, e, motion, res);
             // Card-centred transform -> the container's coordinates.
             whole.set(res.matrix);
             whole.preTranslate(-c.cx, -c.cy);
@@ -194,7 +246,11 @@ public final class CardEngine {
                     e = Fx.openProgress(cfg, since, rank == null ? 0 : rank);
                 }
                 float along = vertical ? owner.h : owner.w, across = vertical ? owner.w : owner.h;
-                Fx.transform(cfg, owner.p, along, across, step, vertical, e, res);
+                motion.index = owner.index;
+                motion.vel = vel;
+                motion.sway = sway.angle;
+                motion.close = owner.push;
+                Fx.transform(cfg, owner.p, along, across, step, vertical, e, motion, res);
                 whole.set(res.matrix);
                 whole.preTranslate(-owner.cx, -owner.cy);
                 whole.postTranslate(owner.cx, owner.cy);
@@ -208,7 +264,7 @@ public final class CardEngine {
                 if (v.getParent() != container) reset(v);
             }
         }
-        return opening;
+        return opening || vel != 0f || !sway.settled();
     }
 
     private final Card probe = new Card();
@@ -248,6 +304,15 @@ public final class CardEngine {
         viewMat.set(inContainer);
         viewMat.preTranslate(v.getLeft(), v.getTop());
         viewMat.postTranslate(-v.getLeft(), -v.getTop());
+        // RenderNode applies the animation matrix before the card's own transform (One UI's
+        // translation, scale and rotation, e.g. Home Up's Tilt stack or a card being swiped away),
+        // so conjugate by it: the style then lands on top of what One UI draws, around the card's
+        // real centre.
+        own.set(v.getMatrix());
+        if (!own.isIdentity() && own.invert(ownInv)) {
+            viewMat.preConcat(own);
+            viewMat.postConcat(ownInv);
+        }
         if (viewMat.isIdentity()) {
             if (a.hasMatrix) {
                 v.setAnimationMatrix(null);

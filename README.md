@@ -10,7 +10,7 @@ Not affiliated with Samsung or Good Lock's Home Up.
 | **App open animation** | Icons around the tapped app fly outward and the home screen (and wallpaper) blurs as the app opens, then settle back on close. | `oneui-app-open-animation` |
 | **Page effects** | Cylinder Reborn's 62 Lua effects (cube, stairs, spin, wave...) on home screen page swipes, alone, combined or random. | `oneui-cylinder` |
 | **Gravitation** | Shake the phone and the icons come loose, fall with tilt gravity, collide and spin. Shake again to put them back. | `oneui-gravitation` |
-| **Task changer** | Nine extra styles for the recent apps cards (cover flow, carousel, cube, arc, fan, depth, wave, tumble, spiral), five opening animations, and dim / blur / black-and-white for the side cards. Works on top of One UI's and Home Up's own layouts. | new |
+| **Task changer** | Eleven extra styles for the recent apps cards (cover flow, carousel, cube, arc, fan, depth, wave, tumble, spiral, accordion, elastic), five opening animations, four swipe-to-close effects (shrink, spin away, fling back, dissolve), cards that swing with the swipe, and dim / blur / black-and-white for the side cards. Works on top of One UI's and Home Up's own layouts. | new |
 
 The hooks are the same code as the standalone modules, moved into one app. Each feature has its own
 screen with its options and live preview (unlock, app open, page effects, Gravitation), and an on/off
@@ -62,7 +62,10 @@ finds the task changer by its thumbnails (`com.honeyspace.common.taskscene.TaskS
 named like a task card if that class is missing): their lowest common parent is the card list, and its
 children that hold a thumbnail are the cards. Each frame, a card's distance from the middle (in cards)
 picks its transform, which goes into the card's **animation matrix** and its colours into its **render
-effect**. One UI never uses either, so nothing fights over them, hit-testing is unchanged, and turning the
+effect**. The animation matrix is conjugated by the card's own transform, so it lands on top of whatever One UI
+is doing to the card (Home Up's tilt, a card being swiped away). A card pushed up (or sideways in a vertical
+list) further than its neighbours drives the swipe-to-close effect, and the scroll speed drives Elastic and the
+swing. One UI never uses either, so nothing fights over them, hit-testing is unchanged, and turning the
 feature off puts every card back exactly. App icons and labels sitting on or just above a card get the
 same transform. The settings screen shows what the hook found the last time the task changer opened.
 
