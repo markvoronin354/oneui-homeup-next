@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Recent app cards in a stack -->
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.55"
+        android:pathData="M4,5.5a1.5,1.5 0 0 1 1.5,-1.5h1v16h-1a1.5,1.5 0 0 1 -1.5,-1.5z M20,5.5a1.5,1.5 0 0 0 -1.5,-1.5h-1v16h1a1.5,1.5 0 0 0 1.5,-1.5z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M9,2h6a2,2 0 0 1 2,2v16a2,2 0 0 1 -2,2H9a2,2 0 0 1 -2,-2V4a2,2 0 0 1 2,-2z" />
+</vector>

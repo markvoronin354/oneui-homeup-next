@@ -13,8 +13,10 @@ Not affiliated with Samsung or Good Lock's Home Up.
 | **Task changer** | Twelve extra styles for the recent apps cards (cover flow, carousel, cube, arc, fan, depth, wave, tumble, spiral, accordion, elastic, 3D cube), five opening animations, four swipe-to-close effects (shrink, spin away, fling back, dissolve), cards that swing with the swipe, and dim / blur / black-and-white for the side cards. Works on top of One UI's and Home Up's own layouts. | new |
 
 The hooks are the same code as the standalone modules, moved into one app. Each feature has its own
-screen with its options and live preview (unlock, app open, page effects, Gravitation), and an on/off
-switch on the main screen.
+screen with its options and live preview (unlock, app open, page effects, Gravitation). The main
+screen is laid out like Good Lock's Home Up: a master On/Off switch and a grid of tinted cards, one
+per feature, each with its own switch. The master switch turns every feature off and remembers
+which ones were on, so turning it back on restores them.
 
 ## Install
 
@@ -46,7 +48,7 @@ Gravitation test without shaking:
 ```
 dev.stormovar.homeupnext
 ├── HomeUpHook        single xposed_init entry, hands each package to every feature's hook
-├── HomeActivity      main screen: one row + switch per feature
+├── HomeActivity      main screen: master switch + grid of feature cards
 ├── ui/               shared Material 3 Expressive kit (M3, switch, slider, replay button)
 ├── unlock/           MainHook, UnlockAnimator, Anim, settings + provider
 ├── appopen/          MainHook, DepthAnimator, Config, settings + provider

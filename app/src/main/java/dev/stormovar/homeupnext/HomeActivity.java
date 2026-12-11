@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -23,52 +25,65 @@ import dev.stormovar.homeupnext.ui.M3;
 import dev.stormovar.homeupnext.ui.M3Switch;
 
 /**
- * HomeUp Next's main screen: one row per feature with its on/off switch. Tapping a row opens that
- * feature's own screen, with its options and live preview. The switch writes the same "enabled"
- * setting as the switch on the feature's screen, so both always agree.
+ * HomeUp Next's main screen, laid out like Good Lock's Home Up: a big centred title, one master
+ * On/Off pill, and a grid of tinted cards, one per feature. A card's switch writes the same
+ * "enabled" setting as the switch on the feature's own screen; tapping the card opens that screen.
+ *
+ * <p>The master switch has no setting of its own in the hooks. Turning it off remembers each
+ * feature's state in the "home" prefs file and switches every feature off; turning it on puts
+ * the remembered states back. So the hooks keep reading only their own "enabled" flag.
  */
 public class HomeActivity extends Activity {
 
-    /** One feature: its settings file (shared with its provider), screen, and texts. */
+    /** One feature: its settings file (shared with its provider), screen, texts and tint. */
     private static final class Feature {
-        final String prefs, title, on, off;
+        final String prefs, title, sub;
+        final int icon, hue;
         final Class<? extends Activity> screen;
 
-        Feature(String prefs, Class<? extends Activity> screen, String title, String on, String off) {
+        Feature(String prefs, Class<? extends Activity> screen, int icon, int hue, String title, String sub) {
             this.prefs = prefs;
             this.screen = screen;
+            this.icon = icon;
+            this.hue = hue;
             this.title = title;
-            this.on = on;
-            this.off = off;
+            this.sub = sub;
         }
     }
 
+    // Accent per card; the card fill is a dark (or, in light mode, pale) shade of it.
     private static final Feature[] FEATURES = {
             new Feature("unlock", dev.stormovar.homeupnext.unlock.SettingsActivity.class,
-                    "Unlock animation", "Icons fly in, iPhone style, when you unlock",
-                    "Off · One UI's own unlock is used"),
+                    R.drawable.ic_feat_unlock, 0xFF4C82FF,
+                    "Unlock animation", "Style · Timing · Fade in"),
             new Feature("appopen", dev.stormovar.homeupnext.appopen.SettingsActivity.class,
-                    "App open animation", "Icons fly outward and the home screen blurs as apps open",
-                    "Off · One UI's own app opening is used"),
+                    R.drawable.ic_feat_appopen, 0xFF7B6BFF,
+                    "App open animation", "Blur · Zoom · Push · Speed"),
             new Feature("cylinder", dev.stormovar.homeupnext.cylinder.SettingsActivity.class,
-                    "Page effects", "Cylinder effects when you swipe between home screen pages",
-                    "Off · pages slide normally"),
+                    R.drawable.ic_feat_cylinder, 0xFF19B3A6,
+                    "Page effects", "Cylinder effects · Randomize"),
             new Feature("gravitation", dev.stormovar.homeupnext.gravitation.SettingsActivity.class,
-                    "Gravitation", "Shake your phone and the icons fall, tilt and bounce",
-                    "Off · shaking does nothing"),
+                    R.drawable.ic_feat_gravitation, 0xFF5CC93B,
+                    "Gravitation", "Shake to unhinge · Physics"),
             new Feature("taskchanger", dev.stormovar.homeupnext.taskchanger.SettingsActivity.class,
-                    "Task changer", "New styles and opening animations for the recent apps cards",
-                    "Off · cards look the way One UI draws them"),
+                    R.drawable.ic_feat_taskchanger, 0xFFFF5C86,
+                    "Task changer", "Layout style · Opening · Swipe to close"),
     };
 
+    private static final String HOME = "home", MASTER = "master", SAVED = "saved_";
+
     private M3.Colors col;
+    private SharedPreferences home;
     private final List<Runnable> refreshers = new ArrayList<>();
+    private M3Switch masterSwitch;
+    private TextView masterLabel;
 
     @Override
     protected void onCreate(Bundle state) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(state);
         col = new M3.Colors(this);
+        home = getSharedPreferences(HOME, MODE_PRIVATE);
         Window w = getWindow();
         w.setDecorFitsSystemWindows(false);
         w.setStatusBarColor(Color.TRANSPARENT);
@@ -78,24 +93,32 @@ public class HomeActivity extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.addView(hero());
+        content.addView(header());
+        content.addView(masterPill(), new LinearLayout.LayoutParams(-1, dp(64)));
 
-        LinearLayout group = new LinearLayout(this);
-        group.setOrientation(LinearLayout.VERTICAL);
+        int gap = dp(10);
+        LinearLayout row = null;
         for (int i = 0; i < FEATURES.length; i++) {
-            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-1, -2);
-            if (i > 0) l.topMargin = dp(3);
-            group.addView(row(FEATURES[i], i == 0, i == FEATURES.length - 1), l);
+            boolean wide = i == FEATURES.length - 1 && FEATURES.length % 2 == 1;
+            if (row == null || wide) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+                rl.topMargin = gap;
+                content.addView(row, rl);
+            }
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, -1, 1f);
+            if (row.getChildCount() > 0) cl.setMarginStart(gap);
+            row.addView(card(FEATURES[i], wide), cl);
+            if (row.getChildCount() == 2 || wide) row = null;
         }
-        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2);
-        gl.topMargin = dp(28);
-        content.addView(group, gl);
 
         TextView foot = M3.text(this, "In Vector, enable HomeUp Next with One UI Home and System Framework "
-                + "in its scope, then force stop One UI Home. Tap a feature for its options and preview.",
+                + "in its scope, then force stop One UI Home. Tap a card for its options and preview.",
                 13, 400, col.onSurfaceVariant);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(0, 1.25f);
+        foot.setPadding(dp(12), 0, dp(12), 0);
         LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(-1, -2);
         fl.topMargin = dp(24);
         content.addView(foot, fl);
@@ -104,101 +127,183 @@ public class HomeActivity extends Activity {
         sv.setBackgroundColor(col.surface);
         sv.setClipToPadding(false);
         sv.addView(content, new ViewGroup.LayoutParams(-1, -2));
-        int side = dp(16);
+        int side = dp(12);
         sv.setOnApplyWindowInsetsListener((v, in) -> {
             android.graphics.Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            content.setPadding(side + b.left, b.top + dp(12), side + b.right, b.bottom + dp(32));
+            content.setPadding(side + b.left, b.top, side + b.right, b.bottom + dp(32));
             return WindowInsets.CONSUMED;
         });
         setContentView(sv);
+        paintMaster(false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // A feature's own screen may have changed its switch.
+        // A feature's own screen may have turned that feature on while everything was off: then
+        // HomeUp Next is on again, and the other features keep the state they have now.
+        if (!masterOn() && anyFeatureOn()) {
+            SharedPreferences.Editor e = home.edit().putBoolean(MASTER, true);
+            for (Feature f : FEATURES) e.remove(SAVED + f.prefs);
+            e.apply();
+        }
+        paintMaster(false);
         for (Runnable r : refreshers) r.run();
     }
 
-    private View hero() {
+    // ---- header and master switch -----------------------------------------------------------------
+
+    private View header() {
         LinearLayout h = new LinearLayout(this);
         h.setOrientation(LinearLayout.VERTICAL);
-        h.setPadding(dp(8), dp(28), dp(8), 0);
-        String version = "";
-        try {
-            version = " · v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) {
-        }
-        TextView chip = M3.text(this, "Xposed module" + version, 13, 600, col.onTertiaryContainer);
-        chip.setPadding(dp(14), dp(8), dp(14), dp(8));
-        chip.setBackground(M3.rounded(col.tertiaryContainer, dp(50)));
-        h.addView(chip, new LinearLayout.LayoutParams(-2, -2));
+        h.setGravity(Gravity.CENTER);
+        // Like One UI's big app bar: the title sits in the top third of the screen.
+        int height = Math.round(getResources().getDisplayMetrics().heightPixels * 0.30f);
+        h.setMinimumHeight(height);
+        h.setPadding(dp(16), dp(24), dp(16), dp(24));
 
-        TextView title = M3.text(this, "HomeUp\nNext", 52, 800, col.onSurface);
-        title.setLetterSpacing(-0.03f);
-        title.setLineSpacing(0, 0.92f);
-        title.setPadding(0, dp(18), 0, 0);
+        TextView title = M3.text(this, "HomeUp Next", 40, 700, col.onSurface);
+        title.setGravity(Gravity.CENTER);
+        title.setLetterSpacing(-0.02f);
         h.addView(title);
 
-        TextView sub = M3.text(this, "Animations and effects for the One UI home screen, in one app.",
-                17, 400, col.onSurfaceVariant);
-        sub.setLineSpacing(0, 1.2f);
-        sub.setPadding(0, dp(12), dp(24), 0);
+        String version = "";
+        try {
+            version = "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        TextView sub = M3.text(this, "Xposed module · " + version, 14, 500, col.onSurfaceVariant);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(10), 0, 0);
         h.addView(sub);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, height);
+        h.setLayoutParams(lp);
         return h;
     }
 
-    private View row(Feature f, boolean first, boolean last) {
-        SharedPreferences p = getSharedPreferences(f.prefs, MODE_PRIVATE);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(22), dp(20), dp(18), dp(20));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadii(M3.groupRadii(dp(28), dp(8), first, last));
-        row.setBackground(bg);
+    private View masterPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(28), 0, dp(20), 0);
+        GradientDrawable bg = M3.rounded(col.surfaceContainerHigh, dp(32));
+        pill.setBackground(bg);
 
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = M3.text(this, f.title, 19, 700, col.onSurface);
-        TextView sub = M3.text(this, "", 14, 400, col.onSurfaceVariant);
-        sub.setPadding(0, dp(4), dp(8), 0);
-        sub.setLineSpacing(0, 1.15f);
-        texts.addView(title);
-        texts.addView(sub);
-        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        masterLabel = M3.text(this, "", 20, 600, col.primary);
+        pill.addView(masterLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+        masterSwitch = new M3Switch(this, col);
+        pill.addView(masterSwitch);
 
-        // Divider between the text (opens the feature) and the switch (turns it on or off).
-        View div = new View(this);
-        div.setBackgroundColor(col.outlineVariant);
-        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(1), dp(36));
-        dl.setMarginEnd(dp(16));
-        row.addView(div, dl);
+        masterSwitch.setListener(this::setMaster);
+        View.OnClickListener toggle = v -> masterSwitch.toggle();
+        masterSwitch.setOnClickListener(toggle);
+        pill.setOnClickListener(toggle);
+        pill.setOnTouchListener(M3.morphListener(pill, bg, dp(32), dp(20)));
+        return pill;
+    }
 
+    private boolean masterOn() {
+        return home.getBoolean(MASTER, true);
+    }
+
+    private boolean anyFeatureOn() {
+        for (Feature f : FEATURES) if (prefs(f).getBoolean("enabled", true)) return true;
+        return false;
+    }
+
+    /** Master off: remember each feature, switch all off. Master on: bring the states back. */
+    private void setMaster(boolean on) {
+        if (on == masterOn()) return;
+        SharedPreferences.Editor h = home.edit().putBoolean(MASTER, on);
+        for (Feature f : FEATURES) {
+            SharedPreferences p = prefs(f);
+            if (on) {
+                p.edit().putBoolean("enabled", home.getBoolean(SAVED + f.prefs, true)).apply();
+                h.remove(SAVED + f.prefs);
+            } else {
+                h.putBoolean(SAVED + f.prefs, p.getBoolean("enabled", true));
+                p.edit().putBoolean("enabled", false).apply();
+            }
+        }
+        h.apply();
+        paintMaster(true);
+        for (Runnable r : refreshers) r.run();
+    }
+
+    private void paintMaster(boolean animate) {
+        boolean on = masterOn();
+        masterSwitch.setOn(on, animate);
+        masterLabel.setText(on ? "On" : "Off");
+        masterLabel.setTextColor(on ? col.primary : col.onSurfaceVariant);
+        ((View) masterLabel.getParent()).setStateDescription(on ? "On" : "Off");
+    }
+
+    // ---- feature cards ----------------------------------------------------------------------------
+
+    private View card(Feature f, boolean wide) {
+        SharedPreferences p = prefs(f);
+        int fill = col.dark ? M3.mix(f.hue, 0xFF000000, 0.68f) : M3.mix(f.hue, 0xFFFFFFFF, 0.82f);
+        int accent = col.dark ? f.hue : M3.mix(f.hue, 0xFF000000, 0.25f);
+        int titleColor = col.dark ? 0xFFFFFFFF : M3.mix(f.hue, 0xFF000000, 0.8f);
+        int subColor = col.dark ? 0xB3FFFFFF : M3.alpha(titleColor, 0.7f);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(20), dp(18), dp(22));
+        card.setMinimumHeight(dp(wide ? 148 : 188));
+        GradientDrawable bg = M3.rounded(fill, dp(28));
+        card.setBackground(bg);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon = new ImageView(this);
+        Drawable d = getDrawable(f.icon).mutate();
+        d.setTint(accent);
+        icon.setImageDrawable(d);
+        top.addView(icon, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         M3Switch sw = new M3Switch(this, col);
-        row.addView(sw);
+        top.addView(sw);
+        card.addView(top, new LinearLayout.LayoutParams(-1, -2));
+
+        card.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        TextView title = M3.text(this, f.title, 18, 700, titleColor);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
+        tl.topMargin = dp(wide ? 24 : 36);
+        card.addView(title, tl);
+        TextView sub = M3.text(this, f.sub, 14, 400, subColor);
+        sub.setLineSpacing(0, 1.2f);
+        sub.setPadding(0, dp(8), 0, 0);
+        card.addView(sub);
 
         Runnable paint = () -> {
-            boolean on = p.getBoolean("enabled", true);
-            bg.setColor(on ? col.primaryContainer : col.surfaceContainerHigh);
-            title.setTextColor(on ? col.onPrimaryContainer : col.onSurface);
-            sub.setTextColor(on ? M3.alpha(col.onPrimaryContainer, 0.8f) : col.onSurfaceVariant);
-            sub.setText(on ? f.on : f.off);
-            row.setStateDescription(on ? "On" : "Off");
+            boolean on = p.getBoolean("enabled", true), master = masterOn();
+            sw.setOn(on, false);
+            sw.setEnabled(master);
+            // With everything off the cards fade back but still open their screens.
+            card.animate().alpha(master ? 1f : 0.45f).setDuration(200).start();
+            card.setStateDescription(!master ? "Off (HomeUp Next is off)" : on ? "On" : "Off");
         };
-        sw.setOn(p.getBoolean("enabled", true), false);
         paint.run();
-        refreshers.add(() -> {
-            sw.setOn(p.getBoolean("enabled", true), false);
-            paint.run();
-        });
+        refreshers.add(paint);
         sw.setListener(on -> {
             p.edit().putBoolean("enabled", on).apply();
-            paint.run();
+            card.setStateDescription(on ? "On" : "Off");
         });
-        sw.setOnClickListener(v -> sw.toggle());
-        row.setOnClickListener(v -> startActivity(new Intent(this, f.screen)));
-        return row;
+        sw.setOnClickListener(v -> {
+            if (masterOn()) sw.toggle();
+        });
+        card.setContentDescription(f.title + ". " + f.sub);
+        card.setOnClickListener(v -> startActivity(new Intent(this, f.screen)));
+        card.setOnTouchListener(M3.morphListener(card, bg, dp(28), dp(18)));
+        return card;
+    }
+
+    private SharedPreferences prefs(Feature f) {
+        return getSharedPreferences(f.prefs, MODE_PRIVATE);
     }
 
     private int dp(float v) {
