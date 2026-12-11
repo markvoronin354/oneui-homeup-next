@@ -78,7 +78,7 @@ final class StyleTransitions {
         }
         // Old-style remote animations: only logged, to see in the debug log if One UI uses them.
         try {
-            XposedBridge.hookAllConstructors(android.view.RemoteAnimationAdapter.class, new XC_MethodHook() {
+            XposedBridge.hookAllConstructors(XposedHelpers.findClass("android.view.RemoteAnimationAdapter", null), new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.args.length > 0 && param.args[0] != null) {
