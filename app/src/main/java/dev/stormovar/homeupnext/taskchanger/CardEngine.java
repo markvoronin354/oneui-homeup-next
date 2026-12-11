@@ -175,6 +175,15 @@ public final class CardEngine {
     }
 
     private final float[] corners = new float[8];
+    private int overwrites;
+
+    /** Something else (One UI, a running view Animation) replaced the matrix we set. */
+    private boolean overwritten(View v, Applied a) {
+        Matrix now = v.getAnimationMatrix();
+        if (now != null && now.equals(a.matrix)) return false;
+        overwrites++;
+        return true;
+    }
     private boolean envLogged;
 
     /** Once: who could be clipping a card (parents' draw overrides, clip flags, layers). */
@@ -196,6 +205,12 @@ public final class CardEngine {
                     .append(" clipB").append(x.getClipBounds());
             if (x instanceof ViewGroup) {
                 ViewGroup g = (ViewGroup) x;
+                try {
+                    java.lang.reflect.Field f = ViewGroup.class.getDeclaredField("mGroupFlags");
+                    f.setAccessible(true);
+                    sb.append(" staticTf").append((f.getInt(g) & 0x800) != 0);
+                } catch (Throwable ignored) {
+                }
                 sb.append(" clipCh").append(g.getClipChildren()).append(" clipPad").append(g.getClipToPadding());
             }
             x = x.getParent() instanceof View ? (View) x.getParent() : null;
@@ -226,7 +241,10 @@ public final class CardEngine {
         corners[0] = 0; corners[1] = 0; corners[2] = w; corners[3] = 0;
         corners[4] = 0; corners[5] = h; corners[6] = w; corners[7] = h;
         t.mapPoints(corners);
-        StringBuilder sb = new StringBuilder("cube p").append(String.format(java.util.Locale.US, "%.2f", c.p))
+        android.view.animation.Animation an = v.getAnimation();
+        StringBuilder sb = new StringBuilder("cube ow").append(overwrites)
+                .append(an != null ? " anim " + an.getClass().getName() : "")
+                .append(" p").append(String.format(java.util.Locale.US, "%.2f", c.p))
                 .append(" cx").append(Math.round(c.cx)).append(" off").append(Math.round(c.offset));
         sb.append(String.format(java.util.Locale.US, " TL%.0f,%.0f TR%.0f,%.0f BL%.0f,%.0f BR%.0f,%.0f",
                 corners[0], corners[1], corners[2], corners[3], corners[4], corners[5], corners[6], corners[7]));
@@ -608,7 +626,7 @@ public final class CardEngine {
                 v.setAnimationMatrix(null);
                 a.hasMatrix = false;
             }
-        } else if (!a.hasMatrix || !a.matrix.equals(viewMat)) {
+        } else if (!a.hasMatrix || !a.matrix.equals(viewMat) || overwritten(v, a)) {
             a.matrix.set(viewMat);
             anim.set(viewMat);
             v.setAnimationMatrix(new Matrix(anim));
