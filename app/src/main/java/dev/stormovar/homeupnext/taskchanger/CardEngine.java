@@ -144,6 +144,13 @@ public final class CardEngine {
             res.saturation = 1f + (res.saturation - 1f) * t;
             res.blurPx *= t;
         }
+        if (replace) {
+            // Faces turned edge-on (or past it) stay hidden even while the style eases in: a
+            // blend of an edge-on face and the untouched card drew as a flat, half-mirrored card
+            // at the screen edge when Recents opened from an app.
+            if (ap >= 0.97f) res.alpha = 0f;
+            else if (ap > 0.85f) res.alpha *= (0.97f - ap) / 0.12f;
+        }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
         if (replace) {
