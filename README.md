@@ -62,8 +62,8 @@ finds the task changer by its thumbnails (`com.honeyspace.common.taskscene.TaskS
 named like a task card if that class is missing): their lowest common parent is the card list, and its
 children that hold a thumbnail are the cards. Each frame, a card's distance from the middle (in cards)
 picks its transform, which goes into the card's **animation matrix** and its colours into its **render
-effect**. The animation matrix is conjugated by the card's own transform, so it lands on top of whatever One UI
-is doing to the card (Home Up's tilt, a card being swiped away). A card pushed up (or sideways in a vertical
+effect**. RenderNode applies the animation matrix outside the card's own transform, so it lands on top of whatever
+One UI is doing to the card (Home Up's tilt, a card being swiped away). A card pushed up (or sideways in a vertical
 list) further than its neighbours drives the swipe-to-close effect, and the scroll speed drives Elastic and the
 swing. One UI never uses either, so nothing fights over them, hit-testing is unchanged, and turning the
 feature off puts every card back exactly. App icons and labels sitting on or just above a card get the

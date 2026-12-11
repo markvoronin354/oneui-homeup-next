@@ -479,15 +479,11 @@ public final class CardEngine {
         viewMat.set(inContainer);
         viewMat.preTranslate(v.getLeft(), v.getTop());
         viewMat.postTranslate(-v.getLeft(), -v.getTop());
-        // RenderNode applies the animation matrix before the card's own transform (One UI's
-        // translation, scale and rotation, e.g. Home Up's Tilt stack or a card being swiped away),
-        // so conjugate by it: the style then lands on top of what One UI draws, around the card's
-        // real centre.
-        own.set(v.getMatrix());
-        if (!own.isIdentity() && own.invert(ownInv)) {
-            viewMat.preConcat(own);
-            viewMat.postConcat(ownInv);
-        }
+        // RenderNode draws a view as left/top · animation matrix · its own transform (One UI's
+        // translation, scale, rotation), so the animation matrix already lands on top of what One
+        // UI does, in the parent's coordinates: no conjugation. (1.1.1-1.2.1 conjugated by the
+        // card's transform, which applied One UI's side-card scale twice and kept the 3D cube's
+        // faces from meeting.)
         if (viewMat.isIdentity()) {
             if (a.hasMatrix) {
                 v.setAnimationMatrix(null);
