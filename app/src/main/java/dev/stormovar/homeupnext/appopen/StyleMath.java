@@ -56,7 +56,7 @@ final class StyleMath {
         if (springy(style, opening)) return spring(style, speed).durationMs;
         int base;
         switch (style) {
-            case GENIE: base = 480; break;
+            case GENIE: base = 520; break;
             case CIRCLE: base = 420; break;
             case FLIP: base = 600; break;
             case CUBE: base = 560; break;
@@ -84,6 +84,8 @@ final class StyleMath {
                 return new PathInterpolator(0.45f, 0f, 0.25f, 1f);
             case FALL:
                 return new PathInterpolator(0.5f, 0f, 0.9f, 0.6f);   // closing: falls, speeding up
+            case GENIE:
+                return new PathInterpolator(0.4f, 0f, 0.2f, 1f);    // even pace, no burst at the start
             default:
                 return opening ? new PathInterpolator(0.3f, 0f, 0.1f, 1f) : new PathInterpolator(0.4f, 0f, 0.2f, 1f);
         }
@@ -100,12 +102,6 @@ final class StyleMath {
     private static float smooth(float x) {
         x = clamp(x, 0f, 1f);
         return x * x * (3f - 2f * x);
-    }
-
-    private static float decel(float x) {
-        x = clamp(x, 0f, 1f);
-        float i = 1f - x;
-        return 1f - i * i * i;
     }
 
     // ---- one frame ------------------------------------------------------------------------------
@@ -252,15 +248,17 @@ final class StyleMath {
      * skew), so it pours out of the icon. Closing reverses it.
      */
     static float genie(Matrix out, float w, float h, RectF icon, float t) {
-        float len = decel(t / 0.7f);
-        float wid = smooth((t - 0.14f) / 0.86f);
+        // Length and width grow together on the same smooth curve; width only trails a little,
+        // so the lean toward the icon stays without a sudden burst in height.
+        float len = smooth(t / 0.92f);
+        float wid = smooth((t - 0.08f) / 0.92f);
         boolean fromBottom = icon.centerY() > h / 2f;
         float top = lerp(icon.top, 0f, fromBottom ? len : wid * 0.5f + len * 0.5f);
         float bottom = lerp(icon.bottom, h, fromBottom ? wid * 0.5f + len * 0.5f : len);
         float sx = Math.max(0.001f, lerp(icon.width(), w, wid) / w);
         float sy = Math.max(0.001f, (bottom - top) / h);
         float cNear = lerp(icon.centerX(), w / 2f, wid);
-        float cFar = lerp(icon.centerX(), w / 2f, Math.max(wid, len * 0.85f));
+        float cFar = lerp(icon.centerX(), w / 2f, len);
         float cTop = fromBottom ? cFar : cNear, cBot = fromBottom ? cNear : cFar;
         float[] v = new float[9];
         v[Matrix.MSCALE_X] = sx;
