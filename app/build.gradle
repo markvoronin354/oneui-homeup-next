@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'dev.stormovar.homeupnext'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.stormovar.homeupnext'
+        minSdk 33          // One UI 5+ (Android 13+)
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        // Fixed key committed to this private repo (same approach as the standalone modules), so
+        // every build, from CI or a local machine, installs over the previous one.
+        fixed {
+            storeFile rootProject.file('signing/release.jks')
+            storePassword '2d859f233644ae4a12ff86363f166651'
+            keyAlias 'homeupnext'
+            keyPassword '2d859f233644ae4a12ff86363f166651'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.fixed
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        resources { excludes += ['META-INF/services/javax.script.ScriptEngineFactory'] }
+    }
+}
+
+dependencies {
+    compileOnly 'de.robv.android.xposed:api:82'
+    // Pure-Java Lua interpreter (MIT) that runs Cylinder's page effect scripts.
+    implementation 'org.luaj:luaj-jse:3.0.1'
+}
