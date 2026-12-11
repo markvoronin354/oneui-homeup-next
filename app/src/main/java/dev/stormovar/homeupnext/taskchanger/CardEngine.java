@@ -31,7 +31,7 @@ public final class CardEngine {
     static volatile java.lang.ref.WeakReference<View> gestureLayer = new java.lang.ref.WeakReference<>(null);
     private long sessionStart, overlayGoneAt = -1;
     private boolean overlaySeen;
-    private float strength = 1f;
+    private float strength = 1f, refSize, refAcross;
 
     /** Logs every card's geometry each frame to logcat (tag TaskFx), for the debug option. */
     public static volatile boolean trace;
@@ -42,7 +42,9 @@ public final class CardEngine {
 
     private static final class Applied {
         final Matrix matrix = new Matrix();
-        boolean hasMatrix;
+        boolean hasMatrix, turned;  // turned: One UI's thumbnail tilt held at 0
+        float ps;                   // 3D cube: position, smoothed while Recents opens
+        long psSession = -1;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -68,6 +70,7 @@ public final class CardEngine {
 
     /** The task changer just opened: forget the last time, and play the opening if asked. */
     public void newSession(long now, boolean open) {
+        envLogged = false;
         openStart = open ? now : -1;
         sessionStart = now;
         overlaySeen = false;
@@ -111,35 +114,288 @@ public final class CardEngine {
     private static final float[] IDENT = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 
     private void styleCard(Card c, View target, Config cfg, float step, boolean vertical, float density) {
-        float along = vertical ? c.h : c.w, across = vertical ? c.w : c.h;
+        // The 3D cube draws each face itself and replaces One UI's own transform (its side-card
+        // scale and any 3D tilt), so it is computed on the card's untransformed size.
+        boolean replace = cfg.style == Fx.CUBE_3D && target == c.v;
+        float rw = replace ? c.v.getWidth() : c.w, rh = replace ? c.v.getHeight() : c.h;
+        float along = vertical ? rh : rw, across = vertical ? rw : rh;
         motion.index = c.index;
         motion.vel = vel;
         motion.sway = sway.angle;
         motion.close = c.push;
         motion.offset = c.offset;
         motion.hasOffset = true;
-        Fx.transform(cfg, c.p, along, across, step, vertical, c.e, motion, res);
+        motion.refSize = refSize;
+        motion.refAcross = refAcross;
+        float p = c.p;
+        if (replace) {
+            // One UI spreads its cards while Recents opens and their positions wobble for a few
+            // frames; the cube turns a whole face per card, so that read as a one-frame jump.
+            // Follow the position softly at first, exactly from 400 ms on.
+            Applied a = touched.get(target);
+            if (a == null) {
+                a = new Applied();
+                touched.put(target, a);
+            }
+            float since = frameNow - sessionStart;
+            if (a.psSession != sessionStart) {
+                a.psSession = sessionStart;
+                a.ps = p;
+            } else {
+                a.ps += (p - a.ps) * Math.max(0.25f, Math.min(1f, since / 400f));
+            }
+            p = a.ps;
+        }
+        Fx.transform(cfg, p, along, across, step, vertical, c.e, motion, res);
         res.alpha *= c.fade;
         // Far cards fade out before One UI recycles them at the edge (styles like Cube still
         // draw them on screen, and they vanished in one frame when One UI dropped them).
-        float ap = Math.abs(c.p);
+        float ap = Math.abs(p);
         if (ap > 2.6f) res.alpha *= Math.max(0f, 1f - (ap - 2.6f) / 0.7f);
         if (strength < 1f) {
             // Ease the style in: blend from untouched toward the full style.
             float t = strength;
-            res.matrix.getValues(vals);
-            for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * t;
-            res.matrix.setValues(vals);
+            if (!replace) {
+                res.matrix.getValues(vals);
+                for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * t;
+                res.matrix.setValues(vals);
+            }
             res.alpha = 1f + (res.alpha - 1f) * t;
             res.brightness = 1f + (res.brightness - 1f) * t;
             res.saturation = 1f + (res.saturation - 1f) * t;
             res.blurPx *= t;
         }
+        if (replace) {
+            // Faces turned edge-on (or past it) stay hidden even while the style eases in: a
+            // blend of an edge-on face and the untouched card drew as a flat, half-mirrored card
+            // at the screen edge when Recents opened from an app.
+            if (ap >= 0.97f) res.alpha = 0f;
+            else if (ap > 0.85f) res.alpha *= (0.97f - ap) / 0.12f;
+        }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
-        whole.preTranslate(-c.cx, -c.cy);
-        whole.postTranslate(c.cx, c.cy);
+        if (replace) {
+            untilt(c.v);
+            // Untransformed card (its own coordinates, centred) -> the style -> the container,
+            // then cancel One UI's transform, which RenderNode applies after ours:
+            // left/top · animation matrix · own transform.
+            View v = c.v;
+            whole.preTranslate(-v.getWidth() / 2f, -v.getHeight() / 2f);
+            whole.postTranslate(c.cx, c.cy);
+            if (v.getMatrix().invert(own)) whole.preConcat(own);
+            whole.preTranslate(-v.getLeft(), -v.getTop());
+            if (strength < 1f) {
+                whole.getValues(vals);
+                for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * strength;
+                whole.setValues(vals);
+            }
+        } else {
+            whole.preTranslate(-c.cx, -c.cy);
+            whole.postTranslate(c.cx, c.cy);
+        }
+        if (!replace) {
+            Applied a0 = touched.get(target);
+            if (a0 != null) unturn(target, a0);
+        }
         apply(target, whole, res, density);
+        if (trace && replace) {
+            traceCorners(c);
+            if (!envLogged) {
+                envLogged = true;
+                traceEnv(c.v);
+            }
+        }
+    }
+
+
+    /**
+     * One UI's Tilt stack fakes a 3D lean inside each thumbnail: TaskSceneView skews its own
+     * drawing by {@code tiltRadian} (a keystone in local coordinates). On the 3D cube's left faces
+     * that lean is the opposite of the cube's real perspective and cancelled it, so the face
+     * looked flat. The cube holds it at 0 (a hook on setTiltRadian catches One UI setting it as it
+     * scrolls) and puts back the last value One UI asked for when the card leaves the cube.
+     */
+    /** Thumbnails whose tilt the cube holds at 0, with the last value One UI asked for. */
+    static final Map<View, Double> HELD_TILT = new WeakHashMap<>();
+
+    /** From the TaskSceneView.setTiltRadian hook: One UI sets the lean while it scrolls. */
+    static boolean holdTilt(View thumb, double asked) {
+        if (!HELD_TILT.containsKey(thumb)) return false;
+        HELD_TILT.put(thumb, asked);
+        return true;
+    }
+
+    private void untilt(View card) {
+        View th = findThumb(card, 0);
+        if (th == null) return;
+        java.lang.reflect.Field f = tiltField(th.getClass());
+        if (f == null) return;
+        Applied a = touched.get(card);
+        if (a == null) {
+            a = new Applied();
+            touched.put(card, a);
+        }
+        if (HELD_TILT.containsKey(th)) {
+            a.turned = true;
+            return;
+        }
+        try {
+            HELD_TILT.put(th, f.getDouble(th));
+            f.setDouble(th, 0d);
+            th.invalidate();
+            a.turned = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void unturn(View v, Applied a) {
+        if (!a.turned) return;
+        a.turned = false;
+        View th = findThumb(v, 0);
+        if (th == null) return;
+        Double was = HELD_TILT.remove(th);
+        java.lang.reflect.Field f = tiltField(th.getClass());
+        if (f == null || was == null) return;
+        try {
+            f.setDouble(th, was);
+            th.invalidate();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Class<?> tiltClass;
+    private static java.lang.reflect.Field tiltFieldCache;
+
+    private static java.lang.reflect.Field tiltField(Class<?> k) {
+        if (k == tiltClass) return tiltFieldCache;
+        tiltClass = k;
+        tiltFieldCache = null;
+        for (Class<?> c = k; c != null && c != View.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if ((f.getType() == double.class || f.getType() == float.class) && f.getName().toLowerCase(java.util.Locale.US).contains("tilt")) {
+                    f.setAccessible(true);
+                    tiltFieldCache = f;
+                    android.util.Log.i("TaskFx", "tilt field " + c.getName() + "." + f.getName());
+                    return f;
+                }
+            }
+        }
+        android.util.Log.i("TaskFx", "no tilt field in " + k.getName());
+        return null;
+    }
+
+    private final float[] corners = new float[8];
+    private int overwrites;
+
+    /** Something else (One UI, a running view Animation) replaced the matrix we set. */
+    private boolean overwritten(View v, Applied a) {
+        Matrix now = v.getAnimationMatrix();
+        if (now != null && now.equals(a.matrix)) return false;
+        overwrites++;
+        return true;
+    }
+    private boolean envLogged;
+
+    /** Once: who could be clipping a card (parents' draw overrides, clip flags, layers). */
+    private static void traceEnv(View card) {
+        StringBuilder sb = new StringBuilder("cube env");
+        View x = card;
+        for (int i = 0; i < 5 && x != null; i++) {
+            sb.append(" | ").append(x.getClass().getName());
+            for (Class<?> k = x.getClass(); k != null && k != View.class && k != ViewGroup.class
+                    && !k.getName().startsWith("android."); k = k.getSuperclass()) {
+                for (java.lang.reflect.Method m : k.getDeclaredMethods()) {
+                    String n = m.getName();
+                    if (n.equals("drawChild") || n.equals("dispatchDraw") || n.equals("draw") || n.equals("onDraw"))
+                        sb.append(' ').append(k.getSimpleName()).append('.').append(n);
+                }
+            }
+            sb.append(" layer").append(x.getLayerType())
+                    .append(" outlineClip").append(x.getClipToOutline())
+                    .append(" clipB").append(x.getClipBounds());
+            if (x instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) x;
+                try {
+                    java.lang.reflect.Field f = ViewGroup.class.getDeclaredField("mGroupFlags");
+                    f.setAccessible(true);
+                    sb.append(" staticTf").append((f.getInt(g) & 0x800) != 0);
+                } catch (Throwable ignored) {
+                }
+                sb.append(" clipCh").append(g.getClipChildren()).append(" clipPad").append(g.getClipToPadding());
+            }
+            x = x.getParent() instanceof View ? (View) x.getParent() : null;
+        }
+        if (card instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) card;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View ch = g.getChildAt(i);
+                sb.append(" || child ").append(ch.getClass().getName()).append(' ')
+                        .append(ch.getLeft()).append(',').append(ch.getTop()).append(' ')
+                        .append(ch.getWidth()).append('x').append(ch.getHeight())
+                        .append(" layer").append(ch.getLayerType())
+                        .append(" outlineClip").append(ch.getClipToOutline())
+                        .append(" clipB").append(ch.getClipBounds());
+            }
+        }
+        android.util.Log.i("TaskFx", sb.toString());
+    }
+
+    /** Where the card's corners really land (left/top · animation matrix · own transform). */
+    private void traceCorners(Card c) {
+        View v = c.v;
+        Matrix t = new Matrix(v.getMatrix());
+        Matrix am = v.getAnimationMatrix();
+        if (am != null) t.postConcat(am);
+        t.postTranslate(v.getLeft(), v.getTop());
+        float w = v.getWidth(), h = v.getHeight();
+        corners[0] = 0; corners[1] = 0; corners[2] = w; corners[3] = 0;
+        corners[4] = 0; corners[5] = h; corners[6] = w; corners[7] = h;
+        t.mapPoints(corners);
+        android.view.animation.Animation an = v.getAnimation();
+        Matrix live = v.getAnimationMatrix();
+        float[] lv = new float[9];
+        if (live != null) live.getValues(lv);
+        StringBuilder sb = new StringBuilder("cube st").append(String.format(java.util.Locale.US, "%.2f", strength))
+                .append(" ow").append(overwrites)
+                .append(" fx").append(touched.get(v) != null && touched.get(v).effectKey != (((long) 64 << 48) | ((long) 64 << 32) | ((long) 64 << 16)) ? 1 : 0).append(" z").append(Math.round(v.getZ()))
+                .append(String.format(java.util.Locale.US, " am[%.3f %.3f %.0f; %.3f %.3f %.0f; %.6f %.6f %.3f]",
+                        lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], lv[8]))
+                .append(an != null ? " anim " + an.getClass().getName() : "")
+                .append(" p").append(String.format(java.util.Locale.US, "%.2f", c.p))
+                .append(" cx").append(Math.round(c.cx)).append(" off").append(Math.round(c.offset));
+        sb.append(String.format(java.util.Locale.US, " TL%.0f,%.0f TR%.0f,%.0f BL%.0f,%.0f BR%.0f,%.0f",
+                corners[0], corners[1], corners[2], corners[3], corners[4], corners[5], corners[6], corners[7]));
+        // The thumbnail inside the card, which is what shows on screen.
+        View th = findThumb(v, 0);
+        if (th != null) {
+            int[] o = {0, 0};
+            View x = th;
+            while (x != v && x.getParent() instanceof View) {
+                o[0] += x.getLeft(); o[1] += x.getTop();
+                x = (View) x.getParent();
+            }
+            sb.append(" thumb ").append(o[0]).append(',').append(o[1]).append(' ')
+                    .append(th.getWidth()).append('x').append(th.getHeight())
+                    .append(String.format(java.util.Locale.US, " s%.2f", th.getScaleX()));
+            java.lang.reflect.Field tf = tiltField(th.getClass());
+            try {
+                if (tf != null) sb.append(String.format(java.util.Locale.US, " tilt%.4f was%.4f", tf.getDouble(th),
+                        HELD_TILT.containsKey(th) ? HELD_TILT.get(th) : Double.NaN));
+            } catch (Throwable ignored) {
+            }
+        }
+        android.util.Log.i("TaskFx", sb.toString());
+    }
+
+    private static View findThumb(View v, int depth) {
+        if (v.getClass().getName().endsWith("TaskSceneView")) return v;
+        if (depth > 6 || !(v instanceof ViewGroup)) return null;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View r = findThumb(g.getChildAt(i), depth + 1);
+            if (r != null) return r;
+        }
+        return null;
     }
 
     public boolean opening(Config cfg, long now) {
@@ -177,10 +433,10 @@ public final class CardEngine {
     }
 
     private void measure(View v, Card c) {
+        c.v = v;
         pt[0] = v.getWidth() / 2f;
         pt[1] = v.getHeight() / 2f;
         v.getMatrix().mapPoints(pt);
-        c.v = v;
         c.cx = v.getLeft() + pt[0];
         c.cy = v.getTop() + pt[1];
         c.w = v.getWidth() * Math.abs(v.getScaleX());
@@ -194,7 +450,10 @@ public final class CardEngine {
      * @return true while something is still animating on its own (the opening), so the caller
      * keeps frames coming
      */
+    private long frameNow;
+
     public boolean frame(ViewGroup container, CardTest test, Config cfg, long now, float density) {
+        frameNow = now;
         cards.clear();
         int n = container.getChildCount();
         List<View> others = null;
@@ -309,10 +568,11 @@ public final class CardEngine {
                     .append(" step ").append(Math.round(step)).append(vertical ? " V" : " H");
             for (Card c : cards) {
                 View v = c.v;
-                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d tx%.0f ty%.0f s%.2f r%.1f a%.2f cx%.0f p%.2f",
+                sb.append(String.format(java.util.Locale.US, " | #%d %s l%d t%d %dx%d tx%.0f ty%.0f s%.2f r%.1f rx%.1f ry%.1f cd%.0f pv%.0f,%.0f a%.2f cx%.0f p%.2f",
                         container.indexOfChild(v), Integer.toHexString(System.identityHashCode(v) & 0xfff),
-                        v.getLeft(), v.getTop(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
-                        v.getRotation(), v.getAlpha(), c.cx, c.p));
+                        v.getLeft(), v.getTop(), v.getWidth(), v.getHeight(), v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
+                        v.getRotation(), v.getRotationX(), v.getRotationY(), v.getCameraDistance(),
+                        v.getPivotX(), v.getPivotY(), v.getAlpha(), c.cx, c.p));
             }
             android.util.Log.i("TaskFx", sb.toString()); // One UI Home drops debug-level lines
         }
@@ -350,6 +610,15 @@ public final class CardEngine {
             opening = false;
         }
         boolean stillOpening = false;
+        // Face size for the 3D cube: the cards' laid-out size, the same for every card and every
+        // frame (taking the nearest card's drawn size jumped 5% halfway through each swipe, when
+        // the nearest card changed and One UI draws neighbours a little bigger).
+        refSize = 0f;
+        refAcross = 0f;
+        for (Card c : cards) {
+            refSize = Math.max(refSize, vertical ? c.v.getHeight() : c.v.getWidth());
+            refAcross = Math.max(refAcross, vertical ? c.v.getWidth() : c.v.getHeight());
+        }
         // Opening from an app: One UI's gesture layer covers the list, unstyled. Hold the style
         // back while it's there and ease it in over 220 ms once it goes, instead of all at once.
         View gl = gestureLayer.get();
@@ -422,6 +691,11 @@ public final class CardEngine {
             }
         }
 
+        // Pre-hidden views this frame didn't style (not a card or icon, e.g. Clear all): show.
+        for (Map.Entry<View, Applied> en : new ArrayList<>(touched.entrySet())) {
+            if (en.getValue().effectKey == Long.MIN_VALUE + 1) reset(en.getKey());
+        }
+
         // Views that were cards before but aren't now (dismissed, recycled).
         if (touched.size() > cards.size() + (others == null ? 0 : others.size())) {
             for (View v : new ArrayList<>(touched.keySet())) {
@@ -458,6 +732,7 @@ public final class CardEngine {
         return best;
     }
 
+
     private void apply(View v, Matrix inContainer, Fx.Result r, float density) {
         Applied a = touched.get(v);
         if (a == null) {
@@ -468,21 +743,17 @@ public final class CardEngine {
         viewMat.set(inContainer);
         viewMat.preTranslate(v.getLeft(), v.getTop());
         viewMat.postTranslate(-v.getLeft(), -v.getTop());
-        // RenderNode applies the animation matrix before the card's own transform (One UI's
-        // translation, scale and rotation, e.g. Home Up's Tilt stack or a card being swiped away),
-        // so conjugate by it: the style then lands on top of what One UI draws, around the card's
-        // real centre.
-        own.set(v.getMatrix());
-        if (!own.isIdentity() && own.invert(ownInv)) {
-            viewMat.preConcat(own);
-            viewMat.postConcat(ownInv);
-        }
+        // RenderNode draws a view as left/top · animation matrix · its own transform (One UI's
+        // translation, scale, rotation), so the animation matrix already lands on top of what One
+        // UI does, in the parent's coordinates: no conjugation. (1.1.1-1.2.1 conjugated by the
+        // card's transform, which applied One UI's side-card scale twice and kept the 3D cube's
+        // faces from meeting.)
         if (viewMat.isIdentity()) {
             if (a.hasMatrix) {
                 v.setAnimationMatrix(null);
                 a.hasMatrix = false;
             }
-        } else if (!a.hasMatrix || !a.matrix.equals(viewMat)) {
+        } else if (!a.hasMatrix || !a.matrix.equals(viewMat) || overwritten(v, a)) {
             a.matrix.set(viewMat);
             anim.set(viewMat);
             v.setAnimationMatrix(new Matrix(anim));
@@ -521,10 +792,26 @@ public final class CardEngine {
         v.setRenderEffect(fx);
     }
 
+    /**
+     * A card One UI just added: hide it until the next frame styles it. One UI can add a card
+     * after this frame's styling already ran, and it was drawn unstyled for one frame (a grey
+     * slab at the screen edge in 3D cube).
+     */
+    public void preHide(View v) {
+        if (touched.containsKey(v)) return;
+        Applied a = new Applied();
+        a.effectKey = Long.MIN_VALUE + 1; // matches no real effect, so the next frame replaces it
+        touched.put(v, a);
+        ColorMatrix cm = new ColorMatrix();
+        cm.setScale(1, 1, 1, 0);
+        v.setRenderEffect(RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm)));
+    }
+
     public void reset(View v) {
         Applied a = touched.remove(v);
         if (a == null) return;
         if (a.hasMatrix) v.setAnimationMatrix(null);
+        unturn(v, a);
         if (a.effectKey != Long.MIN_VALUE) v.setRenderEffect(null);
     }
 
