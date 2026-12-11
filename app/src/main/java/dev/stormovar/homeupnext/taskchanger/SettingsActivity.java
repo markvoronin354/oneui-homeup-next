@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import dev.stormovar.homeupnext.ui.M3;
+import dev.stormovar.homeupnext.ui.Page;
 import dev.stormovar.homeupnext.ui.M3Slider;
 import dev.stormovar.homeupnext.ui.M3Switch;
 import dev.stormovar.homeupnext.ui.ReplayButton;
@@ -40,6 +41,8 @@ public class SettingsActivity extends Activity {
     private PreviewView preview;
     private TextView previewOff, statusText;
     private View settingsBox;
+    /** Rows shown in the header's ⋮ menu instead of on the page (debug, reset). */
+    private final List<View> menuRows = new ArrayList<>();
     private final List<Runnable> refreshers = new ArrayList<>();
 
     @Override
@@ -56,9 +59,9 @@ public class SettingsActivity extends Activity {
         content.setClipChildren(false);
         content.setClipToPadding(false);
 
-        content.addView(hero());
-        content.addView(buildPreview(), lp(-1, dp(400), 20));
-        content.addView(masterCard(), lp(-1, -2, 12));
+        content.addView(Page.header(this, col, "Task changer", menuRows));
+        content.addView(masterCard(), lp(-1, -2, 0));
+        content.addView(buildPreview(), lp(-1, dp(400), 16));
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -92,11 +95,11 @@ public class SettingsActivity extends Activity {
         box.addView(sectionLabel("One UI Home"));
         List<View> home = new ArrayList<>();
         home.add(statusRow());
-        home.add(switchRow("Debug log", "Writes what the task changer looks like to the Vector log each time it opens "
+        menuRows.add(switchRow("Debug log", "Writes what the task changer looks like to the Vector log each time it opens "
                 + "(prefix TaskFx:), and every card's position each frame to logcat (tag TaskFx)", Config.DEBUG, false));
         box.addView(group(home));
 
-        box.addView(resetButton(), lp(-1, dp(64), 28));
+        menuRows.add(resetButton());
 
         TextView foot = M3.text(this, "Works on top of any Home Up layout (Tilt stack, Grid, Vertical list, Slim list) and "
                 + "One UI's default. Changes apply the next time the task changer opens.\nDrag the preview to scroll it, or swipe its middle card up to try the close effect.",
@@ -144,36 +147,8 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private View hero() {
-        LinearLayout h = new LinearLayout(this);
-        h.setOrientation(LinearLayout.VERTICAL);
-        h.setPadding(dp(8), dp(28), dp(8), 0);
-        String version = "";
-        try {
-            version = " · v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) {
-        }
-        TextView chip = M3.text(this, "HomeUp Next" + version, 13, 600, col.onTertiaryContainer);
-        chip.setPadding(dp(14), dp(8), dp(14), dp(8));
-        chip.setBackground(M3.rounded(col.tertiaryContainer, dp(50)));
-        h.addView(chip, new LinearLayout.LayoutParams(-2, -2));
-        TextView title = M3.text(this, "Task changer", 46, 800, col.onSurface);
-        title.setSingleLine(true);
-        title.setLetterSpacing(-0.03f);
-        title.setPadding(0, dp(18), 0, 0);
-        h.addView(title);
-        TextView sub = M3.text(this, "New styles, opening animations and depth effects for the recent apps cards, "
-                + "on top of One UI's and Home Up's own layouts.", 17, 400, col.onSurfaceVariant);
-        sub.setLineSpacing(0, 1.2f);
-        sub.setPadding(0, dp(12), dp(24), 0);
-        h.addView(sub);
-        return h;
-    }
-
     private TextView sectionLabel(String s) {
-        TextView t = M3.text(this, s, 22, 700, col.primary);
-        t.setPadding(dp(8), dp(36), dp(8), dp(14));
-        return t;
+        return Page.sectionLabel(this, col, s);
     }
 
     // ---- preview --------------------------------------------------------------------------------
@@ -208,54 +183,15 @@ public class SettingsActivity extends Activity {
     // ---- master switch --------------------------------------------------------------------------
 
     private View masterCard() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(24), dp(22), dp(20), dp(22));
-        boolean en = sp.getBoolean(Config.ENABLED, true);
-        GradientDrawable bg = M3.rounded(en ? col.primaryContainer : col.surfaceContainerHighest, dp(32));
-        row.setBackground(bg);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = M3.text(this, "Use task changer effects", 20, 700, col.onSurface);
-        TextView sub = M3.text(this, "", 14, 400, col.onSurfaceVariant);
-        sub.setPadding(0, dp(6), 0, 0);
-        texts.addView(title);
-        texts.addView(sub);
-        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-        M3Switch sw = new M3Switch(this, col);
-        row.addView(sw);
-        final int[] curBg = {en ? col.primaryContainer : col.surfaceContainerHighest};
-        final ValueAnimator[] colorAnim = {null};
-        Runnable paint = () -> {
-            boolean on = sp.getBoolean(Config.ENABLED, true);
-            title.setTextColor(on ? col.onPrimaryContainer : col.onSurface);
-            sub.setTextColor(on ? M3.alpha(col.onPrimaryContainer, 0.8f) : col.onSurfaceVariant);
-            sub.setText(on ? "On · " + Fx.STYLE_NAMES[clampIdx(sp.getInt(Config.STYLE, Fx.COVER_FLOW), Fx.STYLE_NAMES)]
-                    + " style" : "Off · cards look the way One UI draws them");
-            row.setStateDescription(on ? "On" : "Off");
-            int from = curBg[0], to = on ? col.primaryContainer : col.surfaceContainerHighest;
-            if (colorAnim[0] != null) colorAnim[0].cancel();
-            colorAnim[0] = M3.spring(0f, 1f, M3.EFFECTS_DAMPING, 400f, p -> {
-                curBg[0] = M3.mix(from, to, p);
-                bg.setColor(curBg[0]);
-            });
-        };
-        sw.setOn(en, false);
-        paint.run();
-        refreshers.add(() -> {
-            sw.setOn(sp.getBoolean(Config.ENABLED, true), true);
-            paint.run();
-        });
-        sw.setListener(on -> {
+        Page.MasterPill pill = new Page.MasterPill(this, col);
+        pill.set(sp.getBoolean(Config.ENABLED, true), false);
+        refreshers.add(() -> pill.set(sp.getBoolean(Config.ENABLED, true), true));
+        pill.setListener(on -> {
             sp.edit().putBoolean(Config.ENABLED, on).apply();
-            paint.run();
             changed();
             updateEnabled(true);
         });
-        row.setOnClickListener(v -> sw.toggle());
-        hookPress(row, bg, dp(32), dp(20), sw);
-        return row;
+        return pill;
     }
 
     private void updateEnabled(boolean animate) {
@@ -352,15 +288,7 @@ public class SettingsActivity extends Activity {
     }
 
     private View group(List<View> rows) {
-        LinearLayout g = new LinearLayout(this);
-        g.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < rows.size(); i++) {
-            View r = rows.get(i);
-            GradientDrawable bg = (GradientDrawable) r.getBackground();
-            bg.setCornerRadii(M3.groupRadii(dp(28), dp(8), i == 0, i == rows.size() - 1));
-            g.addView(r, lp(-1, -2, i == 0 ? 0 : 3));
-        }
-        return g;
+        return Page.group(this, col, rows);
     }
 
     private View slider(String label, String key, int min, int max, int def, String unit, Hint hint) {
@@ -421,7 +349,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams sl = lp(-1, -2, 6);
         sl.leftMargin = -dp(4);
         box.addView(sb, sl);
-        return box;
+        return Page.valueRow(this, col, label, box, badge);
     }
 
     private View switchRow(String label, String hint, String key, boolean def) {
