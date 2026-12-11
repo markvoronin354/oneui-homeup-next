@@ -43,7 +43,7 @@ public final class CardEngine {
     private static final class Applied {
         final Matrix matrix = new Matrix();
         boolean hasMatrix, turned;  // turned: One UI's thumbnail tilt held at 0
-        float tilt0;
+        double tilt0;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -199,10 +199,10 @@ public final class CardEngine {
             touched.put(card, a);
         }
         try {
-            float now = f.getFloat(th);
-            if (now != 0f) {
+            double now = f.getDouble(th);
+            if (now != 0d) {
                 a.tilt0 = now;
-                f.setFloat(th, 0f);
+                f.setDouble(th, 0d);
                 th.invalidate();
             }
             a.turned = true;
@@ -217,8 +217,8 @@ public final class CardEngine {
         java.lang.reflect.Field f = th == null ? null : tiltField(th.getClass());
         if (f == null) return;
         try {
-            if (f.getFloat(th) == 0f && a.tilt0 != 0f) {
-                f.setFloat(th, a.tilt0);
+            if (f.getDouble(th) == 0d && a.tilt0 != 0d) {
+                f.setDouble(th, a.tilt0);
                 th.invalidate();
             }
         } catch (Throwable ignored) {
@@ -234,7 +234,7 @@ public final class CardEngine {
         tiltFieldCache = null;
         for (Class<?> c = k; c != null && c != View.class; c = c.getSuperclass()) {
             for (java.lang.reflect.Field f : c.getDeclaredFields()) {
-                if (f.getType() == float.class && f.getName().toLowerCase(java.util.Locale.US).contains("tilt")) {
+                if ((f.getType() == double.class || f.getType() == float.class) && f.getName().toLowerCase(java.util.Locale.US).contains("tilt")) {
                     f.setAccessible(true);
                     tiltFieldCache = f;
                     android.util.Log.i("TaskFx", "tilt field " + c.getName() + "." + f.getName());
@@ -340,8 +340,8 @@ public final class CardEngine {
                     .append(String.format(java.util.Locale.US, " s%.2f", th.getScaleX()));
             java.lang.reflect.Field tf = tiltField(th.getClass());
             try {
-                if (tf != null) sb.append(String.format(java.util.Locale.US, " tilt%.3f was%.3f", tf.getFloat(th),
-                        touched.get(v) != null ? touched.get(v).tilt0 : 0f));
+                if (tf != null) sb.append(String.format(java.util.Locale.US, " tilt%.4f was%.4f", tf.getDouble(th),
+                        touched.get(v) != null ? touched.get(v).tilt0 : 0d));
             } catch (Throwable ignored) {
             }
         }
