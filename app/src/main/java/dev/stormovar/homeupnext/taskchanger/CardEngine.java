@@ -43,6 +43,8 @@ public final class CardEngine {
     private static final class Applied {
         final Matrix matrix = new Matrix();
         boolean hasMatrix, turned;  // turned: One UI's thumbnail tilt held at 0
+        float ps;                   // 3D cube: position, smoothed while Recents opens
+        long psSession = -1;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -125,11 +127,30 @@ public final class CardEngine {
         motion.hasOffset = true;
         motion.refSize = refSize;
         motion.refAcross = refAcross;
-        Fx.transform(cfg, c.p, along, across, step, vertical, c.e, motion, res);
+        float p = c.p;
+        if (replace) {
+            // One UI spreads its cards while Recents opens and their positions wobble for a few
+            // frames; the cube turns a whole face per card, so that read as a one-frame jump.
+            // Follow the position softly at first, exactly from 400 ms on.
+            Applied a = touched.get(target);
+            if (a == null) {
+                a = new Applied();
+                touched.put(target, a);
+            }
+            float since = frameNow - sessionStart;
+            if (a.psSession != sessionStart) {
+                a.psSession = sessionStart;
+                a.ps = p;
+            } else {
+                a.ps += (p - a.ps) * Math.max(0.25f, Math.min(1f, since / 400f));
+            }
+            p = a.ps;
+        }
+        Fx.transform(cfg, p, along, across, step, vertical, c.e, motion, res);
         res.alpha *= c.fade;
         // Far cards fade out before One UI recycles them at the edge (styles like Cube still
         // draw them on screen, and they vanished in one frame when One UI dropped them).
-        float ap = Math.abs(c.p);
+        float ap = Math.abs(p);
         if (ap > 2.6f) res.alpha *= Math.max(0f, 1f - (ap - 2.6f) / 0.7f);
         if (strength < 1f) {
             // Ease the style in: blend from untouched toward the full style.
@@ -334,7 +355,8 @@ public final class CardEngine {
         Matrix live = v.getAnimationMatrix();
         float[] lv = new float[9];
         if (live != null) live.getValues(lv);
-        StringBuilder sb = new StringBuilder("cube ow").append(overwrites)
+        StringBuilder sb = new StringBuilder("cube st").append(String.format(java.util.Locale.US, "%.2f", strength))
+                .append(" ow").append(overwrites)
                 .append(" fx").append(touched.get(v) != null && touched.get(v).effectKey != (((long) 64 << 48) | ((long) 64 << 32) | ((long) 64 << 16)) ? 1 : 0).append(" z").append(Math.round(v.getZ()))
                 .append(String.format(java.util.Locale.US, " am[%.3f %.3f %.0f; %.3f %.3f %.0f; %.6f %.6f %.3f]",
                         lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], lv[8]))
@@ -428,7 +450,10 @@ public final class CardEngine {
      * @return true while something is still animating on its own (the opening), so the caller
      * keeps frames coming
      */
+    private long frameNow;
+
     public boolean frame(ViewGroup container, CardTest test, Config cfg, long now, float density) {
+        frameNow = now;
         cards.clear();
         int n = container.getChildCount();
         List<View> others = null;
