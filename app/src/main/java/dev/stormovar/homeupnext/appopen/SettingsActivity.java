@@ -6,6 +6,8 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
@@ -58,6 +60,7 @@ public class SettingsActivity extends Activity {
     /** Rows shown in the header's ⋮ menu instead of on the page (debug, reset). */
     private final List<View> menuRows = new ArrayList<>();
     private final List<Runnable> refreshers = new ArrayList<>();
+    private View depthLabel, depthGroup;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -82,7 +85,11 @@ public class SettingsActivity extends Activity {
         box.setClipChildren(false);
         settingsBox = box;
 
-        box.addView(sectionLabel("Depth"));
+        box.addView(sectionLabel("Style"));
+        box.addView(stylePicker());
+
+        depthLabel = sectionLabel("Depth");
+        box.addView(depthLabel);
         List<View> depth = new ArrayList<>();
         depth.add(slider("Blur", 0, 60, () -> cfg.blur, v -> cfg.blur = v,
                 v -> v < 0.005f ? "Off" : String.format(Locale.US, "%.0f dp", v * 100),
@@ -93,7 +100,9 @@ public class SettingsActivity extends Activity {
         depth.add(slider("Zoom", 0, 25, () -> cfg.zoom, v -> cfg.zoom = v,
                 v -> v < 0.005f ? "Off" : String.format(Locale.US, "%.0f%%", v * 100),
                 v -> v < 0.005f ? "Home screen keeps its size" : "Home screen grows as it goes behind the app"));
-        box.addView(group(depth));
+        depthGroup = group(depth);
+        box.addView(depthGroup);
+        showDepthRows();
 
         box.addView(sectionLabel("Motion"));
         List<View> motion = new ArrayList<>();
@@ -296,10 +305,15 @@ public class SettingsActivity extends Activity {
         if (running != null) running.cancel();
         running = null;
         if (preview.getWidth() == 0) return;
+        resetStyleViews();
         computePush();
         depth(0f);
         appWindow.setVisibility(View.INVISIBLE);
         if (!cfg.enabled) return;
+        if (cfg.style != StyleMath.DEPTH) {
+            playStylePreview();
+            return;
+        }
         appWindow.setVisibility(View.VISIBLE);
 
         ValueAnimator open = ValueAnimator.ofFloat(0f, 1f);
@@ -333,6 +347,189 @@ public class SettingsActivity extends Activity {
             public void onAnimationEnd(android.animation.Animator a) {
                 appWindow.setVisibility(View.INVISIBLE);
                 depth(0f);
+            }
+        });
+        running = all;
+        all.start();
+    }
+
+    // ---- style picker ---------------------------------------------------------------------------
+
+    /** Two-column tiles, same look as the task changer's style picker. */
+    private View stylePicker() {
+        String[] names = StyleMath.NAMES, hints = StyleMath.HINTS;
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        List<Runnable> paints = new ArrayList<>();
+        int rows = (names.length + 1) / 2;
+        for (int r = 0; r < rows; r++) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int cI = 0; cI < 2; cI++) {
+                int i = r * 2 + cI;
+                LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -1, 1f);
+                if (cI == 1) tl.leftMargin = dp(3);
+                if (i >= names.length) {
+                    line.addView(new View(this), tl);
+                    continue;
+                }
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setPadding(dp(18), dp(16), dp(14), dp(16));
+                GradientDrawable bg = new GradientDrawable();
+                float outer = dp(28), inner = dp(8);
+                boolean top = r == 0, bottom = r == rows - 1;
+                boolean lastAlone = i == names.length - 1 && cI == 0;
+                float tl0 = top && cI == 0 ? outer : inner;
+                float tr = top && (cI == 1 || lastAlone) ? outer : inner;
+                float bl = bottom && cI == 0 ? outer : inner;
+                float br = bottom && (cI == 1 || lastAlone) ? outer : inner;
+                bg.setCornerRadii(new float[]{tl0, tl0, tr, tr, br, br, bl, bl});
+                tile.setBackground(bg);
+                TextView name = M3.text(this, names[i], 17, 700, col.onSurface);
+                TextView hint = M3.text(this, hints[i], 13, 400, col.onSurfaceVariant);
+                hint.setPadding(0, dp(4), 0, 0);
+                hint.setLineSpacing(0, 1.12f);
+                tile.addView(name);
+                tile.addView(hint);
+                tile.setClickable(true);
+                tile.setContentDescription(names[i] + ". " + hints[i]);
+                Runnable paint = () -> {
+                    boolean sel = cfg.style == i;
+                    bg.setColor(sel ? col.primaryContainer : col.surfaceContainerHigh);
+                    name.setTextColor(sel ? col.onPrimaryContainer : col.onSurface);
+                    hint.setTextColor(sel ? M3.alpha(col.onPrimaryContainer, 0.8f) : col.onSurfaceVariant);
+                    tile.setSelected(sel);
+                };
+                paints.add(paint);
+                paint.run();
+                tile.setOnClickListener(v -> {
+                    M3.tick(v);
+                    cfg.style = i;
+                    for (Runnable p : paints) p.run();
+                    showDepthRows();
+                    changed();
+                });
+                tile.setOnTouchListener((v, e) -> {
+                    int a = e.getActionMasked();
+                    float sc = a == MotionEvent.ACTION_DOWN ? 0.96f : 1f;
+                    if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                        M3.Spring sp = new M3.Spring(M3.FAST_SPATIAL_DAMPING, M3.FAST_SPATIAL_STIFFNESS);
+                        v.animate().scaleX(sc).scaleY(sc).setInterpolator(sp).setDuration(sp.durationMs).start();
+                    }
+                    return false;
+                });
+                line.addView(tile, tl);
+            }
+            g.addView(line, lp(-1, -2, r == 0 ? 0 : 3));
+        }
+        refreshers.add(() -> {
+            for (Runnable p : paints) p.run();
+            showDepthRows();
+        });
+        return g;
+    }
+
+    /** Blur, push and zoom only belong to the Depth style. */
+    private void showDepthRows() {
+        if (depthLabel == null || depthGroup == null) return;
+        int vis = cfg.style == StyleMath.DEPTH ? View.VISIBLE : View.GONE;
+        depthLabel.setVisibility(vis);
+        depthGroup.setVisibility(vis);
+    }
+
+    // ---- style previews (same math as the hook) ---------------------------------------------------
+
+    private final StyleMath.Pose pose = new StyleMath.Pose();
+
+    private RectF launchIconRect() {
+        return new RectF(launchIcon.getLeft(), launchIcon.getTop(), launchIcon.getRight(), launchIcon.getBottom());
+    }
+
+    /** Mock app window and home at style progress t (0 = home, 1 = app open). */
+    private void styleFrame(float t, boolean opening, float lin) {
+        float w = preview.getWidth(), h = preview.getHeight();
+        if (w == 0) return;
+        StyleMath.frame(cfg.style, w, h, launchIconRect(), t, opening, lin, pose);
+        appWindow.setScaleX(1f);
+        appWindow.setScaleY(1f);
+        appWindow.setTranslationX(0f);
+        appWindow.setTranslationY(0f);
+        appWindow.setAnimationMatrix(pose.app.isIdentity() ? null : new Matrix(pose.app));
+        appWindow.setAlpha(StyleMath.clamp(pose.appAlpha, 0f, 1f));
+        if (pose.circle) {
+            float cx = pose.cx, cy = pose.cy, r = pose.r;
+            appBg.setCornerRadius(dp(40));
+            appWindow.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, android.graphics.Outline o) {
+                    o.setRoundRect(Math.round(cx - r), Math.round(cy - r), Math.round(cx + r), Math.round(cy + r), r);
+                }
+            });
+            appWindow.setClipToOutline(true);
+            appWindow.invalidateOutline();
+        } else {
+            appWindow.setClipToOutline(false);
+            appWindow.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+            float scale = Math.max(0.05f, Math.min(pose.app.mapRadius(1f), 1f));
+            // The preview is a rounded phone: keep the window's own rounding once it's big.
+            float tt = StyleMath.clamp(t, 0f, 1f);
+            appBg.setCornerRadius(Math.max(pose.appCorner, dp(40) * tt) / scale);
+        }
+        home.setAnimationMatrix(pose.home.isIdentity() ? null : new Matrix(pose.home));
+        home.setAlpha(StyleMath.clamp(pose.homeAlpha, 0f, 1f));
+        float density = getResources().getDisplayMetrics().density;
+        // Preview is ~40 % of the phone's size, so scale blurs down to look the same.
+        float r = pose.homeBlurDp * density * 0.45f;
+        android.graphics.RenderEffect fx = r >= 0.5f ? RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP) : null;
+        if (pose.homeDim > 0.005f) {
+            float k = 1f - pose.homeDim;
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setScale(k, k, k, 1f);
+            android.graphics.ColorMatrixColorFilter cf = new android.graphics.ColorMatrixColorFilter(cm);
+            fx = fx == null ? RenderEffect.createColorFilterEffect(cf) : RenderEffect.createColorFilterEffect(cf, fx);
+        }
+        home.setRenderEffect(fx);
+        float wr = cfg.wallpaperBlur ? cfg.blurDp() * density * pose.wallBlur * 0.6f : 0f;
+        wallpaper.setRenderEffect(wr >= 0.5f ? RenderEffect.createBlurEffect(wr, wr, Shader.TileMode.CLAMP) : null);
+    }
+
+    private void resetStyleViews() {
+        appWindow.setAnimationMatrix(null);
+        appWindow.setClipToOutline(false);
+        appWindow.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        appWindow.setAlpha(1f);
+        home.setAnimationMatrix(null);
+        home.setAlpha(1f);
+        home.setRenderEffect(null);
+        wallpaper.setRenderEffect(null);
+    }
+
+    private ValueAnimator stylePart(boolean opening) {
+        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(StyleMath.durationMs(cfg.style, cfg.speed, opening));
+        a.setInterpolator(StyleMath.interpolator(cfg.style, cfg.speed, opening));
+        a.addUpdateListener(v -> {
+            float f = (float) v.getAnimatedValue();
+            float lin = Math.min(1f, v.getCurrentPlayTime() / (float) Math.max(1, v.getDuration()));
+            styleFrame(opening ? f : 1f - f, opening, lin);
+        });
+        return a;
+    }
+
+    private void playStylePreview() {
+        styleFrame(0f, true, 0f);
+        appWindow.setVisibility(View.VISIBLE);
+        ValueAnimator open = stylePart(true);
+        ValueAnimator close = stylePart(false);
+        close.setStartDelay(800);
+        AnimatorSet all = new AnimatorSet();
+        all.playSequentially(open, close);
+        all.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator a) {
+                appWindow.setVisibility(View.INVISIBLE);
+                resetStyleViews();
             }
         });
         running = all;

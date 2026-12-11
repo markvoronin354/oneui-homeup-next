@@ -7,7 +7,7 @@ Not affiliated with Samsung or Good Lock's Home Up.
 | Feature | What it does | Was |
 |---|---|---|
 | **Unlock animation** | Home screen icons fly in, iPhone style, when you unlock. Styles, speed, spread, fade, dock. | `oneui-ios-unlock-animation` |
-| **App open animation** | Icons around the tapped app fly outward and the home screen (and wallpaper) blurs as the app opens, then settle back on close. | `oneui-app-open-animation` |
+| **App open animation** | Eleven open/close styles. Depth (default): icons around the tapped app fly outward and the home screen (and wallpaper) blurs, then settle back on close. Genie, Circular reveal, Card flip, Cube turn, Zoom and blur, Slide, Fold, Fall and bounce, Dissolve and Bounce into icon animate the app window itself. | `oneui-app-open-animation` |
 | **Page effects** | Cylinder Reborn's 62 Lua effects (cube, stairs, spin, wave...) on home screen page swipes, alone, combined or random. | `oneui-cylinder` |
 | **Gravitation** | Shake the phone and the icons come loose, fall with tilt gravity, collide and spin. Shake again to put them back. | `oneui-gravitation` |
 | **Task changer** | Twelve extra styles for the recent apps cards (cover flow, carousel, cube, arc, fan, depth, wave, tumble, spiral, accordion, elastic, 3D cube), five opening animations, four swipe-to-close effects (shrink, spin away, fling back, dissolve), cards that swing with the swipe, and dim / blur / black-and-white for the side cards. Works on top of One UI's and Home Up's own layouts. | new |
@@ -52,7 +52,7 @@ dev.stormovar.homeupnext
 ├── HomeActivity      main screen: master switch + grid of feature cards
 ├── ui/               shared Material 3 Expressive kit (M3, switch, slider, replay button)
 ├── unlock/           MainHook, UnlockAnimator, Anim, settings + provider
-├── appopen/          MainHook, DepthAnimator, Config, settings + provider
+├── appopen/          MainHook, DepthAnimator, StyleTransitions (window styles), StyleMath, Config, settings + provider
 ├── cylinder/         MainHook, PageEffects, Lua engine/, preview pager, settings + provider
 ├── gravitation/      MainHook, GravityController, Physics, preview, settings + provider
 └── taskchanger/      MainHook, RecentsFx (finds the cards), CardEngine + Fx (styles), preview, settings + provider
