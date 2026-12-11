@@ -226,31 +226,40 @@ public final class CardEngine {
         }
 
         // Each card's place in the list, in cards from the middle, continuous while scrolling.
-        // Measured by rank, not by pixel spacing: the cards' positions along the list (one being
-        // pushed away to close left out) map piecewise-linearly to 0, 1, 2..., and the middle of
-        // the screen lands somewhere between two of them. In an evenly spaced list that equals
-        // distance / spacing; in Home Up's Tilt stack, where the spacing changes along the list
-        // and while scrolling, it still moves smoothly with no jumps.
+        // Cards are numbered in layout order (where One UI lays them out, before its own
+        // animations move them), so a card's number never changes while Home Up slides cards over
+        // each other: in the Tilt stack opening the front card slides in across a pile of cards
+        // still stacked on one spot, and ranking by where cards were drawn made it jump three
+        // places in one frame. The middle of the screen is then placed among the cards' drawn
+        // positions, made increasing in layout order (each at least a little past the one
+        // before), so it moves smoothly with scrolling and with One UI's animations. A card being
+        // pushed away to close is left out and placed by its own position.
         Card first = cards.get(0);
         float size = Math.max(1f, vertical ? first.h : first.w);
-        int m = 0;
-        for (Card c : cards) if (c.push < 0.05f) m++;
-        float[] axis = new float[Math.max(m, 1)];
-        if (m == 0) {
-            axis[0] = vertical ? first.cy : first.cx;
-            m = 1;
-        } else {
-            int j = 0;
-            for (Card c : cards) if (c.push < 0.05f) axis[j++] = vertical ? c.cy : c.cx;
+        List<Card> order = new ArrayList<>(cards.size());
+        for (Card c : cards) if (c.push < 0.05f) order.add(c);
+        if (order.isEmpty()) order.add(first);
+        final boolean vert = vertical;
+        order.sort((x, y) -> {
+            float lx = vert ? x.v.getTop() + x.v.getHeight() / 2f : x.v.getLeft() + x.v.getWidth() / 2f;
+            float ly = vert ? y.v.getTop() + y.v.getHeight() / 2f : y.v.getLeft() + y.v.getWidth() / 2f;
+            return lx != ly ? Float.compare(lx, ly) : Integer.compare(x.index, y.index);
+        });
+        int m = order.size();
+        float[] axis = new float[m];
+        float minGap = size * 0.05f;
+        for (int j = 0; j < m; j++) {
+            Card c = order.get(j);
+            float pos = vertical ? c.cy : c.cx;
+            axis[j] = j == 0 ? pos : Math.max(pos, axis[j - 1] + minGap);
         }
-        Arrays.sort(axis, 0, m);
         float ref = vertical ? container.getScrollY() + container.getHeight() / 2f
                 : container.getScrollX() + container.getWidth() / 2f;
         float refRank = rankAt(axis, m, ref, size);
-        float stepSum = 0;
         for (Card c : cards) {
             float pos = vertical ? c.cy : c.cx;
-            c.p = rankAt(axis, m, pos, size) - refRank;
+            int j = order.indexOf(c);
+            c.p = (j >= 0 ? j : rankAt(axis, m, pos, size)) - refRank;
             c.offset = pos - ref;
         }
         // A nominal spacing, for the status line and styles that need a size.
