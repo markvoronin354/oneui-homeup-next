@@ -35,6 +35,8 @@
             android:label="Gravitation" android:theme="@android:style/Theme.DeviceDefault.DayNight" />
         <activity android:name=".taskchanger.SettingsActivity" android:exported="false"
             android:label="Task changer" android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+        <activity android:name=".BackupActivity" android:exported="false"
+            android:label="Back up and restore" android:theme="@android:style/Theme.DeviceDefault.DayNight" />
 
         <!-- Read by the hooks inside One UI Home: each feature's settings (read-only), plus debug
              logs and Cylinder's effect scripts. -->

@@ -68,6 +68,10 @@ public class HomeActivity extends Activity {
             new Feature("taskchanger", dev.stormovar.homeupnext.taskchanger.SettingsActivity.class,
                     R.drawable.ic_feat_taskchanger, 0xFFFF5C86,
                     "Task changer", "Layout style · Opening · Swipe to close"),
+            // No switch: opens the global backup screen.
+            new Feature(null, BackupActivity.class,
+                    R.drawable.ic_feat_backup, 0xFFE0A030,
+                    "Back up and restore", "All settings in one file"),
     };
 
     private static final String HOME = "home", MASTER = "master", SAVED = "saved_";
@@ -144,7 +148,7 @@ public class HomeActivity extends Activity {
         // HomeUp Next is on again, and the other features keep the state they have now.
         if (!masterOn() && anyFeatureOn()) {
             SharedPreferences.Editor e = home.edit().putBoolean(MASTER, true);
-            for (Feature f : FEATURES) e.remove(SAVED + f.prefs);
+            for (Feature f : FEATURES) if (f.prefs != null) e.remove(SAVED + f.prefs);
             e.apply();
         }
         paintMaster(false);
@@ -208,7 +212,7 @@ public class HomeActivity extends Activity {
     }
 
     private boolean anyFeatureOn() {
-        for (Feature f : FEATURES) if (prefs(f).getBoolean("enabled", true)) return true;
+        for (Feature f : FEATURES) if (f.prefs != null && prefs(f).getBoolean("enabled", true)) return true;
         return false;
     }
 
@@ -217,6 +221,7 @@ public class HomeActivity extends Activity {
         if (on == masterOn()) return;
         SharedPreferences.Editor h = home.edit().putBoolean(MASTER, on);
         for (Feature f : FEATURES) {
+            if (f.prefs == null) continue;
             SharedPreferences p = prefs(f);
             if (on) {
                 p.edit().putBoolean("enabled", home.getBoolean(SAVED + f.prefs, true)).apply();
@@ -242,6 +247,7 @@ public class HomeActivity extends Activity {
     // ---- feature cards ----------------------------------------------------------------------------
 
     private View card(Feature f, boolean wide) {
+        if (f.prefs == null) return backupCard(f, wide);
         SharedPreferences p = prefs(f);
         int fill = col.dark ? M3.mix(f.hue, 0xFF000000, 0.68f) : M3.mix(f.hue, 0xFFFFFFFF, 0.82f);
         int accent = col.dark ? f.hue : M3.mix(f.hue, 0xFF000000, 0.25f);
@@ -298,6 +304,49 @@ public class HomeActivity extends Activity {
         });
         card.setContentDescription(f.title + ". " + f.sub);
         card.setOnClickListener(v -> startActivity(new Intent(this, f.screen)));
+        card.setOnTouchListener(M3.morphListener(card, bg, dp(28), dp(18)));
+        return card;
+    }
+
+    /** The backup card: same look, no switch, and it stays bright when everything is off. */
+    private View backupCard(Feature f, boolean wide) {
+        LinearLayout card = cardShell(f, wide);
+        TextView sub = (TextView) card.getChildAt(card.getChildCount() - 1);
+        Runnable paint = () -> sub.setText(f.sub + " · Last: "
+                + BackupActivity.when(home.getLong(BackupActivity.LAST_BACKUP, 0)));
+        paint.run();
+        refreshers.add(paint);
+        card.setContentDescription(f.title + ". " + f.sub);
+        card.setOnClickListener(v -> startActivity(new Intent(this, f.screen)));
+        return card;
+    }
+
+    /** Tinted card with icon, a spacer, title and subtitle (the last child). */
+    private LinearLayout cardShell(Feature f, boolean wide) {
+        int fill = col.dark ? M3.mix(f.hue, 0xFF000000, 0.68f) : M3.mix(f.hue, 0xFFFFFFFF, 0.82f);
+        int accent = col.dark ? f.hue : M3.mix(f.hue, 0xFF000000, 0.25f);
+        int titleColor = col.dark ? 0xFFFFFFFF : M3.mix(f.hue, 0xFF000000, 0.8f);
+        int subColor = col.dark ? 0xB3FFFFFF : M3.alpha(titleColor, 0.7f);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(20), dp(18), dp(22));
+        card.setMinimumHeight(dp(wide ? 148 : 188));
+        GradientDrawable bg = M3.rounded(fill, dp(28));
+        card.setBackground(bg);
+        ImageView icon = new ImageView(this);
+        Drawable d = getDrawable(f.icon).mutate();
+        d.setTint(accent);
+        icon.setImageDrawable(d);
+        card.addView(icon, new LinearLayout.LayoutParams(dp(30), dp(32)));
+        card.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1f));
+        TextView title = M3.text(this, f.title, 18, 700, titleColor);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
+        tl.topMargin = dp(wide ? 24 : 36);
+        card.addView(title, tl);
+        TextView sub = M3.text(this, f.sub, 14, 400, subColor);
+        sub.setLineSpacing(0, 1.2f);
+        sub.setPadding(0, dp(8), 0, 0);
+        card.addView(sub);
         card.setOnTouchListener(M3.morphListener(card, bg, dp(28), dp(18)));
         return card;
     }

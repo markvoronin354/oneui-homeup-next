@@ -16,7 +16,8 @@ The hooks are the same code as the standalone modules, moved into one app. Each 
 screen with its options and live preview (unlock, app open, page effects, Gravitation). The main
 screen is laid out like Good Lock's Home Up: a master On/Off switch and a grid of tinted cards, one
 per feature, each with its own switch. The master switch turns every feature off and remembers
-which ones were on, so turning it back on restores them.
+which ones were on, so turning it back on restores them. The "Back up and restore" card saves
+every feature's settings (and the master switch) to one JSON file you pick, and restores from it.
 
 ## Install
 
