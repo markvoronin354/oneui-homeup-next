@@ -50,6 +50,8 @@ public class SettingsActivity extends Activity implements SensorEventListener {
     private TextView previewButton, previewOff;
     private View settingsBox;
     private SensorManager sensors;
+    /** Rows shown in the header's ⋮ menu instead of on the page (debug, reset). */
+    private final List<View> menuRows = new ArrayList<>();
     private final List<Runnable> refreshers = new ArrayList<>();
     private final long[] jolts = new long[3];
     private int joltCount;
@@ -69,7 +71,7 @@ public class SettingsActivity extends Activity implements SensorEventListener {
         content.setClipChildren(false);
         content.setClipToPadding(false);
 
-        content.addView(Page.header(this, col, "Gravitation"));
+        content.addView(Page.header(this, col, "Gravitation", menuRows));
         content.addView(masterCard(), lp(-1, -2, 0));
         content.addView(buildPreview(), lp(-1, dp(440), 16));
 
@@ -112,7 +114,7 @@ public class SettingsActivity extends Activity implements SensorEventListener {
                 + "Needs HomeUp Next enabled in Vector with One UI Home in its scope.", this::tryOnHome));
         box.addView(group(home));
 
-        box.addView(resetButton(), lp(-1, dp(64), 28));
+        menuRows.add(resetButton());
 
         TextView foot = M3.text(this, "Changes apply the next time you go to the home screen.\n"
                 + "Shake, tilt or touch the preview. It runs the same physics.", 13, 400, col.onSurfaceVariant);
@@ -292,7 +294,7 @@ public class SettingsActivity extends Activity implements SensorEventListener {
         LinearLayout.LayoutParams sl = lp(-1, -2, 6);
         sl.leftMargin = -dp(4);
         box.addView(sb, sl);
-        return box;
+        return Page.valueRow(this, col, label, box, badge);
     }
 
     private View switchRow(String label, String hint, String key, boolean def) {

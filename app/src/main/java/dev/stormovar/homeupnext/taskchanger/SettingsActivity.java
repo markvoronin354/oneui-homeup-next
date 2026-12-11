@@ -41,6 +41,8 @@ public class SettingsActivity extends Activity {
     private PreviewView preview;
     private TextView previewOff, statusText;
     private View settingsBox;
+    /** Rows shown in the header's ⋮ menu instead of on the page (debug, reset). */
+    private final List<View> menuRows = new ArrayList<>();
     private final List<Runnable> refreshers = new ArrayList<>();
 
     @Override
@@ -57,7 +59,7 @@ public class SettingsActivity extends Activity {
         content.setClipChildren(false);
         content.setClipToPadding(false);
 
-        content.addView(Page.header(this, col, "Task changer"));
+        content.addView(Page.header(this, col, "Task changer", menuRows));
         content.addView(masterCard(), lp(-1, -2, 0));
         content.addView(buildPreview(), lp(-1, dp(400), 16));
 
@@ -93,11 +95,11 @@ public class SettingsActivity extends Activity {
         box.addView(sectionLabel("One UI Home"));
         List<View> home = new ArrayList<>();
         home.add(statusRow());
-        home.add(switchRow("Debug log", "Writes what the task changer looks like to the Vector log each time it opens "
+        menuRows.add(switchRow("Debug log", "Writes what the task changer looks like to the Vector log each time it opens "
                 + "(prefix TaskFx:), and every card's position each frame to logcat (tag TaskFx)", Config.DEBUG, false));
         box.addView(group(home));
 
-        box.addView(resetButton(), lp(-1, dp(64), 28));
+        menuRows.add(resetButton());
 
         TextView foot = M3.text(this, "Works on top of any Home Up layout (Tilt stack, Grid, Vertical list, Slim list) and "
                 + "One UI's default. Changes apply the next time the task changer opens.\nDrag the preview to scroll it, or swipe its middle card up to try the close effect.",
@@ -347,7 +349,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams sl = lp(-1, -2, 6);
         sl.leftMargin = -dp(4);
         box.addView(sb, sl);
-        return box;
+        return Page.valueRow(this, col, label, box, badge);
     }
 
     private View switchRow(String label, String hint, String key, boolean def) {

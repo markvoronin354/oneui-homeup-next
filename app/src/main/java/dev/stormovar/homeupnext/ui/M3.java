@@ -38,6 +38,50 @@ public final class M3 {
                     == Configuration.UI_MODE_NIGHT_YES;
             if (Build.VERSION.SDK_INT >= 34) fromRoles(c);
             else fromTones(c);
+            oneUi();
+        }
+
+        /**
+         * One UI look, like Good Lock's Home Up: Samsung blue accent on neutral greys (black
+         * background and #252525 cards in dark mode) instead of wallpaper colours. Tertiary roles
+         * keep the wallpaper's colour for the few accents that use it.
+         */
+        private void oneUi() {
+            if (dark) {
+                primary = 0xFF3E82F7;
+                onPrimary = 0xFFFFFFFF;
+                primaryContainer = 0xFF1C3561;
+                onPrimaryContainer = 0xFFD9E5FF;
+                secondary = 0xFF9DB4E0;
+                secondaryContainer = 0xFF262B35;
+                onSecondaryContainer = 0xFFDCE3F0;
+                surface = 0xFF000000;
+                surfaceContainerLow = 0xFF121212;
+                surfaceContainer = 0xFF1C1C1C;
+                surfaceContainerHigh = 0xFF252525;
+                surfaceContainerHighest = 0xFF333333;
+                onSurface = 0xFFFAFAFA;
+                onSurfaceVariant = 0xFFA3A3A3;
+                outline = 0xFF8C8C8C;
+                outlineVariant = 0xFF3D3D3D;
+            } else {
+                primary = 0xFF0072DE;
+                onPrimary = 0xFFFFFFFF;
+                primaryContainer = 0xFFD8E6FF;
+                onPrimaryContainer = 0xFF00285A;
+                secondary = 0xFF4A6290;
+                secondaryContainer = 0xFFE4E9F2;
+                onSecondaryContainer = 0xFF1A2333;
+                surface = 0xFFF4F4F4;
+                surfaceContainerLow = 0xFFF9F9F9;
+                surfaceContainer = 0xFFFCFCFC;
+                surfaceContainerHigh = 0xFFFFFFFF;
+                surfaceContainerHighest = 0xFFE6E6E6;
+                onSurface = 0xFF111111;
+                onSurfaceVariant = 0xFF6E6E6E;
+                outline = 0xFF8A8A8A;
+                outlineVariant = 0xFFE0E0E0;
+            }
         }
 
         private void fromRoles(Context c) {

@@ -191,7 +191,7 @@ public class HomeActivity extends Activity {
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPadding(dp(28), 0, dp(20), 0);
-        GradientDrawable bg = M3.rounded(col.surfaceContainerHigh, dp(32));
+        GradientDrawable bg = M3.rounded(col.surfaceContainerHighest, dp(32));
         pill.setBackground(bg);
 
         masterLabel = M3.text(this, "", 20, 600, col.primary);

@@ -47,6 +47,8 @@ public class SettingsActivity extends Activity {
     private ValueAnimator running;
     private TextView previewStyle, previewOff, styleInfo;
     private View settingsBox;
+    /** Rows shown in the header's ⋮ menu instead of on the page (debug, reset). */
+    private final List<View> menuRows = new ArrayList<>();
     private final List<Runnable> refreshers = new ArrayList<>();
 
     // ---- lifecycle ------------------------------------------------------------------------------
@@ -65,7 +67,7 @@ public class SettingsActivity extends Activity {
         content.setClipChildren(false);
         content.setClipToPadding(false);
 
-        content.addView(Page.header(this, col, "Unlock animation"));
+        content.addView(Page.header(this, col, "Unlock animation", menuRows));
         content.addView(masterCard(), lp(-1, -2, 0));
         content.addView(buildPreview(), lp(-1, dp(420), 16));
 
@@ -100,11 +102,11 @@ public class SettingsActivity extends Activity {
         List<View> more = new ArrayList<>();
         more.add(switchRow("Animate the dock", "Dock icons join in just after the grid",
                 () -> cfg.dock, v -> cfg.dock = v));
-        more.add(switchRow("Debug popups", "Show toasts from One UI Home while testing",
+        menuRows.add(switchRow("Debug popups", "Show toasts from One UI Home while testing",
                 () -> cfg.debug, v -> cfg.debug = v));
         box.addView(group(more));
 
-        box.addView(resetButton(), lp(-1, dp(64), 28));
+        menuRows.add(resetButton());
 
         TextView foot = M3.text(this, "Changes apply the next time you unlock.\nTap the preview to replay it.",
                 13, 400, col.onSurfaceVariant);
@@ -481,7 +483,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams sl = lp(-1, -2, 6);
         sl.leftMargin = -dp(4);
         box.addView(sb, sl);
-        return box;
+        return Page.valueRow(this, col, label, box, badge);
     }
 
     private View switchRow(String label, String hint, BoolGet get, BoolSet set) {

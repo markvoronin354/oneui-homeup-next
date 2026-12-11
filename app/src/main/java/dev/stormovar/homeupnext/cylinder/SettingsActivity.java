@@ -47,6 +47,8 @@ public class SettingsActivity extends Activity {
     private PreviewPager pager;
     private TextView previewOff, summary;
     private View settingsBox;
+    /** Rows shown in the header's ⋮ menu instead of on the page (debug, reset). */
+    private final List<View> menuRows = new ArrayList<>();
     private final List<Runnable> refreshers = new ArrayList<>();
     private final Map<String, Runnable> effectRefreshers = new HashMap<>();
     private final Map<String, String> errors = new HashMap<>();
@@ -69,7 +71,7 @@ public class SettingsActivity extends Activity {
         content.setClipChildren(false);
         content.setClipToPadding(false);
 
-        content.addView(Page.header(this, col, "Page effects"));
+        content.addView(Page.header(this, col, "Page effects", menuRows));
         content.addView(masterCard(), lp(-1, -2, 0));
         content.addView(buildPreview(), lp(-1, dp(460), 16));
 
@@ -100,16 +102,15 @@ public class SettingsActivity extends Activity {
             box.addView(group(rows));
         }
 
-        box.addView(sectionLabel("Debug"));
         List<View> dbg = new ArrayList<>();
         dbg.add(switchRow("Debug popups and log", "One UI Home shows what it does and keeps a log here",
                 () -> cfg.debug, v -> cfg.debug = v));
         dbg.add(actionRow("Save debug log to Downloads", "Saves OneUICylinder-debug.txt to attach in chat",
                 this::saveDebugLog));
         dbg.add(actionRow("Clear debug log", "Start a fresh log before the next test", this::clearDebugLog));
-        box.addView(group(dbg));
+        menuRows.addAll(dbg);
 
-        box.addView(resetButton(), lp(-1, dp(64), 28));
+        menuRows.add(resetButton());
 
         TextView foot = M3.text(this, "Changes apply when you go back to the home screen.\n"
                 + "Effects are the Lua scripts of Cylinder Reborn (MIT) by Reed Weichler, Ryan Nair "

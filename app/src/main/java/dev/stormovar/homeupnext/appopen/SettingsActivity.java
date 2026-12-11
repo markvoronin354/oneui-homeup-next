@@ -55,6 +55,8 @@ public class SettingsActivity extends Activity {
     private AnimatorSet running;
     private TextView previewOff;
     private View settingsBox;
+    /** Rows shown in the header's ⋮ menu instead of on the page (debug, reset). */
+    private final List<View> menuRows = new ArrayList<>();
     private final List<Runnable> refreshers = new ArrayList<>();
 
     @Override
@@ -71,7 +73,7 @@ public class SettingsActivity extends Activity {
         content.setClipChildren(false);
         content.setClipToPadding(false);
 
-        content.addView(Page.header(this, col, "App open animation"));
+        content.addView(Page.header(this, col, "App open animation", menuRows));
         content.addView(masterCard(), lp(-1, -2, 0));
         content.addView(buildPreview(), lp(-1, dp(440), 16));
 
@@ -111,16 +113,15 @@ public class SettingsActivity extends Activity {
                 () -> cfg.wallpaperZoom, v -> cfg.wallpaperZoom = v));
         box.addView(group(more));
 
-        box.addView(sectionLabel("Debug"));
         List<View> dbg = new ArrayList<>();
         dbg.add(switchRow("Debug popups and log", "One UI Home shows what it does and keeps a log here",
                 () -> cfg.debug, v -> cfg.debug = v));
         dbg.add(actionRow("Save debug log to Downloads", "Saves AppOpenAnimation-debug.txt to attach in chat",
                 this::saveDebugLog));
         dbg.add(actionRow("Clear debug log", "Start a fresh log before the next test", this::clearDebugLog));
-        box.addView(group(dbg));
+        menuRows.addAll(dbg);
 
-        box.addView(resetButton(), lp(-1, dp(64), 28));
+        menuRows.add(resetButton());
 
         TextView foot = M3.text(this, "Changes apply the next time you open an app.\nTap the preview to replay it.",
                 13, 400, col.onSurfaceVariant);
@@ -434,7 +435,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams sl = lp(-1, -2, 6);
         sl.leftMargin = -dp(4);
         box.addView(sb, sl);
-        return box;
+        return Page.valueRow(this, col, label, box, badge);
     }
 
     private View switchRow(String label, String hint, BoolGet get, BoolSet set) {
