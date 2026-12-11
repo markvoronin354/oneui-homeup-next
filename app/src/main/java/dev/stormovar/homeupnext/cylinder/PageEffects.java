@@ -351,6 +351,11 @@ final class PageEffects implements ViewTreeObserver.OnPreDrawListener {
                 return;
             }
             if (!active) {
+                // Settings can change while One UI Home stays in front (it isn't always resumed
+                // again after the app), so look again at the start of each swipe. Cheap: one
+                // provider call, and the scripts only reload when the chosen effects changed.
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - lastConfigLoad > 1500) loadConfig();
                 active = true;
                 seed = (int) (Math.random() * Integer.MAX_VALUE);
                 StringBuilder sb = new StringBuilder();
@@ -522,7 +527,10 @@ final class PageEffects implements ViewTreeObserver.OnPreDrawListener {
 
     // ---- settings / scripts -----------------------------------------------------------------------
 
+    private long lastConfigLoad;
+
     void loadConfig() {
+        lastConfigLoad = android.os.SystemClock.uptimeMillis();
         try {
             Bundle b = activity.getContentResolver().call(SettingsProvider.URI, "get", null, null);
             if (b != null) config = Config.from(b);
