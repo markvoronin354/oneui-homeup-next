@@ -25,6 +25,8 @@ final class Config {
     /** Also push the wallpaper back (wallpaper zoom, like Pixel's launcher). */
     boolean wallpaperZoom = false;
     boolean debug = false;
+    /** Open/close style, {@link StyleMath#DEPTH} (the original) by default. */
+    int style = StyleMath.DEPTH;
 
     static final int OPEN_MS = 340;
 
@@ -66,6 +68,7 @@ final class Config {
         c.wallpaperBlur = p.getBoolean("wallpaperBlur", c.wallpaperBlur);
         c.wallpaperZoom = p.getBoolean("wallpaperZoom", c.wallpaperZoom);
         c.debug = p.getBoolean("debug", c.debug);
+        c.style = p.getInt("style", c.style);
         return c;
     }
 
@@ -80,6 +83,7 @@ final class Config {
         c.wallpaperBlur = b.getBoolean("wallpaperBlur", c.wallpaperBlur);
         c.wallpaperZoom = b.getBoolean("wallpaperZoom", c.wallpaperZoom);
         c.debug = b.getBoolean("debug", c.debug);
+        c.style = b.getInt("style", c.style);
         return c;
     }
 
@@ -94,6 +98,7 @@ final class Config {
         b.putBoolean("wallpaperBlur", wallpaperBlur);
         b.putBoolean("wallpaperZoom", wallpaperZoom);
         b.putBoolean("debug", debug);
+        b.putInt("style", style);
         return b;
     }
 
@@ -101,6 +106,6 @@ final class Config {
         p.edit().putBoolean("enabled", enabled).putFloat("blur", blur).putFloat("zoom", zoom).putFloat("push", push)
                 .putFloat("speed", speed).putFloat("bounce", bounce)
                 .putBoolean("wallpaperBlur", wallpaperBlur).putBoolean("wallpaperZoom", wallpaperZoom)
-                .putBoolean("debug", debug).apply();
+                .putBoolean("debug", debug).putInt("style", style).apply();
     }
 }

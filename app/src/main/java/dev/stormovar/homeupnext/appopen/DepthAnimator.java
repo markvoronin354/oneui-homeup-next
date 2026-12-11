@@ -9,6 +9,7 @@ import android.app.KeyguardManager;
 import android.app.WallpaperManager;
 import android.content.Context;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.os.Bundle;
@@ -198,6 +199,25 @@ final class DepthAnimator {
             log("open (" + why + ") skipped: turned off in settings");
             return;
         }
+        if (active.style != StyleMath.DEPTH) {
+            // Other styles animate the app window itself (StyleTransitions); the home screen
+            // only needs to say where the tapped icon is.
+            if (!"pause".equals(why)) {
+                float[] o = origin(source);
+                RectF icon;
+                if (source != null && !source.isEmpty()) {
+                    icon = new RectF(source);
+                } else {
+                    int[] win = new int[2];
+                    activity.getWindow().getDecorView().getLocationOnScreen(win);
+                    float s = 30f * density;
+                    icon = new RectF(o[0] + win[0] - s, o[1] + win[1] - s, o[0] + win[0] + s, o[1] + win[1] + s);
+                }
+                StyleTransitions.noteLaunch(icon);
+                log("open (" + why + ") with " + StyleMath.NAMES[active.style] + ", icon " + icon.toShortString());
+            }
+            return;
+        }
         if (target == 1f && running != null) return;      // already opening
         if (progress >= 0.999f && running == null) return; // already behind an app
         // From rest or in the middle of settling back: push away from the newly tapped icon,
@@ -335,6 +355,24 @@ final class DepthAnimator {
         if (c.wallpaperBlur) setWindowBlur(Math.round(r * 1.6f));
         else setWindowBlur(0);
         if (c.wallpaperZoom) setWallpaperZoom(depth);
+    }
+
+    // ---- for StyleTransitions ---------------------------------------------------------------------
+
+    View homeRoot() {
+        return root();
+    }
+
+    float density() {
+        return density;
+    }
+
+    void wallpaperBlur(int radiusPx) {
+        setWindowBlur(Math.max(0, radiusPx));
+    }
+
+    void logPublic(String s) {
+        log(s);
     }
 
     /** The view everything in One UI Home hangs off (HomeView and friends). */

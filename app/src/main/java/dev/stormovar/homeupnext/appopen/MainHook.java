@@ -29,6 +29,7 @@ public class MainHook implements IXposedHookLoadPackage {
         if (!LAUNCHER_PKG.equals(lpparam.packageName)) return;
         if (lpparam.processName != null && lpparam.processName.contains(":")) return; // side processes
         XposedBridge.log(TAG + "loaded into " + lpparam.processName);
+        StyleTransitions.install();   // Genie, Circular reveal, Card flip, Cube turn
 
         XposedHelpers.findAndHookMethod(Activity.class, "onCreate", Bundle.class, new XC_MethodHook() {
             @Override
