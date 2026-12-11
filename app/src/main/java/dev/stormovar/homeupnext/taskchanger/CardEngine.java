@@ -259,7 +259,7 @@ public final class CardEngine {
         float[] lv = new float[9];
         if (live != null) live.getValues(lv);
         StringBuilder sb = new StringBuilder("cube exp").append(exp).append(" ow").append(overwrites)
-                .append(" fx").append(v.getRenderEffect() != null ? 1 : 0).append(" z").append(Math.round(v.getZ()))
+                .append(" fx").append(touched.get(v) != null && touched.get(v).effectKey != (((long) 64 << 48) | ((long) 64 << 32) | ((long) 64 << 16)) ? 1 : 0).append(" z").append(Math.round(v.getZ()))
                 .append(String.format(java.util.Locale.US, " am[%.3f %.3f %.0f; %.3f %.3f %.0f; %.6f %.6f %.3f]",
                         lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], lv[8]))
                 .append(an != null ? " anim " + an.getClass().getName() : "")
