@@ -164,6 +164,51 @@ public final class CardEngine {
             whole.postTranslate(c.cx, c.cy);
         }
         apply(target, whole, res, density);
+        if (trace && replace) traceCorners(c);
+    }
+
+    private final float[] corners = new float[8];
+
+    /** Where the card's corners really land (left/top · animation matrix · own transform). */
+    private void traceCorners(Card c) {
+        View v = c.v;
+        Matrix t = new Matrix(v.getMatrix());
+        Matrix am = v.getAnimationMatrix();
+        if (am != null) t.postConcat(am);
+        t.postTranslate(v.getLeft(), v.getTop());
+        float w = v.getWidth(), h = v.getHeight();
+        corners[0] = 0; corners[1] = 0; corners[2] = w; corners[3] = 0;
+        corners[4] = 0; corners[5] = h; corners[6] = w; corners[7] = h;
+        t.mapPoints(corners);
+        StringBuilder sb = new StringBuilder("cube p").append(String.format(java.util.Locale.US, "%.2f", c.p))
+                .append(" cx").append(Math.round(c.cx)).append(" off").append(Math.round(c.offset));
+        sb.append(String.format(java.util.Locale.US, " TL%.0f,%.0f TR%.0f,%.0f BL%.0f,%.0f BR%.0f,%.0f",
+                corners[0], corners[1], corners[2], corners[3], corners[4], corners[5], corners[6], corners[7]));
+        // The thumbnail inside the card, which is what shows on screen.
+        View th = findThumb(v, 0);
+        if (th != null) {
+            int[] o = {0, 0};
+            View x = th;
+            while (x != v && x.getParent() instanceof View) {
+                o[0] += x.getLeft(); o[1] += x.getTop();
+                x = (View) x.getParent();
+            }
+            sb.append(" thumb ").append(o[0]).append(',').append(o[1]).append(' ')
+                    .append(th.getWidth()).append('x').append(th.getHeight())
+                    .append(String.format(java.util.Locale.US, " s%.2f", th.getScaleX()));
+        }
+        android.util.Log.i("TaskFx", sb.toString());
+    }
+
+    private static View findThumb(View v, int depth) {
+        if (v.getClass().getName().endsWith("TaskSceneView")) return v;
+        if (depth > 6 || !(v instanceof ViewGroup)) return null;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View r = findThumb(g.getChildAt(i), depth + 1);
+            if (r != null) return r;
+        }
+        return null;
     }
 
     public boolean opening(Config cfg, long now) {
