@@ -89,6 +89,7 @@ public class SettingsActivity extends Activity {
         opts.add(switchRow("Apps screen too", "Also animate the pages of the Apps screen",
                 () -> cfg.appsScreen, v -> cfg.appsScreen = v));
         box.addView(group(opts));
+        box.addView(selectButtons(), lp(-1, dp(56), 16));
 
         for (Map.Entry<String, List<String>> e : catalog.entrySet()) {
             TextView author = M3.text(this, e.getKey(), 15, 700, col.onSurfaceVariant);
@@ -392,6 +393,44 @@ public class SettingsActivity extends Activity {
             g.addView(r, lp(-1, -2, i == 0 ? 0 : 3));
         }
         return g;
+    }
+
+    /** "Select all" and "Clear" pills above the effect list. */
+    private View selectButtons() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(pill("Select all", col.primary, col.onPrimary, () -> {
+            // Keep the current order, then add the rest in list order. Combining every effect at
+            // once is a mess, so all of them means one at random per swipe.
+            for (Map.Entry<String, List<String>> e : catalog.entrySet())
+                for (String name : e.getValue()) {
+                    String id = e.getKey() + "/" + name;
+                    if (!cfg.effects.contains(id)) cfg.effects.add(id);
+                }
+            cfg.random = true;
+        }), new LinearLayout.LayoutParams(0, -1, 1f));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, -1, 1f);
+        cl.setMarginStart(dp(8));
+        row.addView(pill("Clear", col.secondaryContainer, col.onSecondaryContainer, () -> cfg.effects.clear()), cl);
+        return row;
+    }
+
+    private View pill(String label, int fill, int ink, Runnable action) {
+        TextView b = M3.text(this, label, 16, 700, ink);
+        b.setGravity(Gravity.CENTER);
+        GradientDrawable bg = M3.rounded(fill, dp(28));
+        b.setBackground(bg);
+        b.setClickable(true);
+        M3.pressMorph(b, bg, dp(28), dp(12));
+        b.setOnClickListener(v -> {
+            M3.confirm(v);
+            action.run();
+            errors.clear();
+            for (Runnable r : refreshers) r.run();
+            updateSummary();
+            changed(true);
+        });
+        return b;
     }
 
     /** An effect: tap to add it to (or take it out of) the selection. The badge shows its order. */
