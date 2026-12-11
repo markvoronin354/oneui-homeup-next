@@ -69,6 +69,7 @@ public final class CardEngine {
     /** The task changer just opened: forget the last time, and play the opening if asked. */
     public void newSession(long now, boolean open) {
         envLogged = false;
+        exp = readExp();
         openStart = open ? now : -1;
         sessionStart = now;
         overlaySeen = false;
@@ -153,6 +154,11 @@ public final class CardEngine {
             View v = c.v;
             whole.preTranslate(-v.getWidth() / 2f, -v.getHeight() / 2f);
             whole.postTranslate(c.cx, c.cy);
+            if ((exp & 96) != 0) {
+                boolean left = c.p < 0f;
+                v.setPivotX(left && (exp & 32) != 0 ? v.getWidth() : 0f);
+                v.setRotationY(left ? ((exp & 32) != 0 ? -30f : 30f) : 0f);
+            }
             if (v.getMatrix().invert(own)) whole.preConcat(own);
             whole.preTranslate(-v.getLeft(), -v.getTop());
             if (strength < 1f) {
@@ -160,6 +166,7 @@ public final class CardEngine {
                 for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * strength;
                 whole.setValues(vals);
             }
+            if ((exp & 96) != 0 && c.p < 0f) whole.reset();
         } else {
             whole.preTranslate(-c.cx, -c.cy);
             whole.postTranslate(c.cx, c.cy);
@@ -177,6 +184,17 @@ public final class CardEngine {
 
     private final float[] corners = new float[8];
     private int overwrites;
+    /** Debug experiment, from adb: setprop debug.taskfx.exp N (32: left cube cards use View rotationY -30 about their right edge; 64: +30 about the left edge). */
+    private static int exp;
+
+    private static int readExp() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            return (Integer) sp.getMethod("getInt", String.class, int.class).invoke(null, "debug.taskfx.exp", 0);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
 
     /** Something else (One UI, a running view Animation) replaced the matrix we set. */
     private boolean overwritten(View v, Applied a) {
@@ -659,7 +677,7 @@ public final class CardEngine {
         // card's transform, which applied One UI's side-card scale twice and kept the 3D cube's
         // faces from meeting.)
         boolean mirror = false;
-        if (applyingCard && v instanceof ViewGroup) {
+        if (applyingCard && v instanceof ViewGroup && exp == 0) {
             viewMat.getValues(vals);
             if (vals[6] < -1e-7f) {
                 mirror = true;
