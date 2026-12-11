@@ -42,7 +42,8 @@ public final class CardEngine {
 
     private static final class Applied {
         final Matrix matrix = new Matrix();
-        boolean hasMatrix, mirrored;
+        boolean hasMatrix, turned;
+        float camDist0;
         long effectKey = Long.MIN_VALUE;
     }
 
@@ -69,7 +70,6 @@ public final class CardEngine {
     /** The task changer just opened: forget the last time, and play the opening if asked. */
     public void newSession(long now, boolean open) {
         envLogged = false;
-        exp = readExp();
         openStart = open ? now : -1;
         sessionStart = now;
         overlaySeen = false;
@@ -147,18 +147,15 @@ public final class CardEngine {
         }
         // Card-centred transform -> the container's coordinates.
         whole.set(res.matrix);
-        if (replace) {
+        if (replace && !vertical) {
+            cubeFace(c, cfg, along, across);
+        } else if (replace) {
             // Untransformed card (its own coordinates, centred) -> the style -> the container,
             // then cancel One UI's transform, which RenderNode applies after ours:
             // left/top · animation matrix · own transform.
             View v = c.v;
             whole.preTranslate(-v.getWidth() / 2f, -v.getHeight() / 2f);
             whole.postTranslate(c.cx, c.cy);
-            if ((exp & 96) != 0) {
-                boolean left = c.p < 0f;
-                v.setPivotX(left && (exp & 32) != 0 ? v.getWidth() : 0f);
-                v.setRotationY(left ? ((exp & 32) != 0 ? -30f : 30f) : 0f);
-            }
             if (v.getMatrix().invert(own)) whole.preConcat(own);
             whole.preTranslate(-v.getLeft(), -v.getTop());
             if (strength < 1f) {
@@ -166,12 +163,14 @@ public final class CardEngine {
                 for (int i = 0; i < 9; i++) vals[i] = IDENT[i] + (vals[i] - IDENT[i]) * strength;
                 whole.setValues(vals);
             }
-            if ((exp & 96) != 0 && c.p < 0f) whole.reset();
         } else {
             whole.preTranslate(-c.cx, -c.cy);
             whole.postTranslate(c.cx, c.cy);
         }
-        applyingCard = target == c.v;
+        if (!(replace && !vertical)) {
+            Applied a0 = touched.get(target);
+            if (a0 != null) unturn(target, a0);
+        }
         apply(target, whole, res, density);
         if (trace && replace) {
             traceCorners(c);
@@ -182,19 +181,66 @@ public final class CardEngine {
         }
     }
 
+
+    private final float[] cube = new float[6];
+
+    /**
+     * The 3D cube's face through the card's own rotationY and camera distance, plus a flat
+     * (affine) animation matrix that moves and sizes it. HWUI drew a face flat when the animation
+     * matrix itself carried the perspective and the face's near edge was its right one (the
+     * left face); its own 3D rotation draws both sides. The numbers make the view's projection
+     * equal the cube's: same depth along the face (camera distance and angle), then the affine
+     * part puts the shared edges where the cube has them.
+     */
+    private void cubeFace(Card c, Config cfg, float w, float h) {
+        View v = c.v;
+        Applied a = touched.get(v);
+        if (a == null) {
+            a = new Applied();
+            touched.put(v, a);
+        }
+        float t = strength;
+        Fx.cubeView(cfg, c.p, w, h, motion, t, cube);
+        float deg = cube[0], f = cube[1], fH = cube[2], xs = cube[3], z = cube[4], dist = cube[5];
+        double th = Math.toRadians(deg);
+        float sin = (float) Math.sin(th), cos = (float) Math.cos(th);
+        float sx = v.getScaleX(), sy = v.getScaleY();
+        if (sx == 0f || sy == 0f || f == 0f) return;
+        float px = v.getPivotX();
+        float denP = dist + z + f * sin * (px - w / 2f);      // depth at the pivot's column
+        float numP = dist * (xs + f * cos * (px - w / 2f));
+        float alpha = numP / denP;
+        float beta = dist * f * cos - alpha * f * sin;
+        float camPx = denP * sx / f;
+        if (!a.turned) {
+            a.turned = true;
+            a.camDist0 = v.getCameraDistance();
+        }
+        float dpi = v.getResources().getDisplayMetrics().densityDpi;
+        v.setCameraDistance(camPx * dpi / 72f);
+        v.setRotationY(deg);
+        float ref = c.cx - c.offset;
+        float P = v.getLeft() + px + v.getTranslationX();
+        float Q = v.getTop() + v.getPivotY() + v.getTranslationY();
+        float ax = beta / (denP * sx * cos), cx0 = ref + alpha - ax * P;
+        float dy = dist * fH / (denP * sy), ey = c.cy - dy * Q;
+        // Eased in with the style: untouched (identity) at strength 0.
+        ax = 1f + (ax - 1f) * t;
+        cx0 *= t;
+        dy = 1f + (dy - 1f) * t;
+        ey *= t;
+        whole.setValues(new float[]{ax, 0, cx0, 0, dy, ey, 0, 0, 1});
+    }
+
+    private void unturn(View v, Applied a) {
+        if (!a.turned) return;
+        a.turned = false;
+        v.setRotationY(0f);
+        v.setCameraDistance(a.camDist0);
+    }
+
     private final float[] corners = new float[8];
     private int overwrites;
-    /** Debug experiment, from adb: setprop debug.taskfx.exp N (32: left cube cards use View rotationY -30 about their right edge; 64: +30 about the left edge). */
-    private static int exp;
-
-    private static int readExp() {
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            return (Integer) sp.getMethod("getInt", String.class, int.class).invoke(null, "debug.taskfx.exp", 0);
-        } catch (Throwable t) {
-            return 0;
-        }
-    }
 
     /** Something else (One UI, a running view Animation) replaced the matrix we set. */
     private boolean overwritten(View v, Applied a) {
@@ -631,35 +677,6 @@ public final class CardEngine {
         return best;
     }
 
-    private boolean applyingCard;
-
-    /**
-     * HWUI draws a card flat (its perspective dropped) when the animation matrix's x perspective
-     * term is negative, i.e. the card's right edge is the near one: the left face of the 3D cube,
-     * right-hand cards in Cover flow. Such a card is drawn mirrored instead (which flips the
-     * term's sign and draws fine) and its children are mirrored back inside a hardware layer, so
-     * the content reads normally.
-     */
-    private void setMirrored(View v, Applied a, boolean on) {
-        if (a.mirrored == on) return;
-        a.mirrored = on;
-        // The children's mirror-back alone puts the content's draw calls back under a negative
-        // perspective term, which drew flat again (1.2.10). In a hardware layer the content is
-        // drawn untransformed and only the layer, still mirrored, goes through the perspective.
-        v.setLayerType(on ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE, null);
-        if (!(v instanceof ViewGroup)) return;
-        ViewGroup g = (ViewGroup) v;
-        for (int i = 0; i < g.getChildCount(); i++) {
-            View ch = g.getChildAt(i);
-            if (on) {
-                Matrix f = new Matrix();
-                f.setScale(-1f, 1f, ch.getWidth() / 2f, 0f);
-                ch.setAnimationMatrix(f);
-            } else {
-                ch.setAnimationMatrix(null);
-            }
-        }
-    }
 
     private void apply(View v, Matrix inContainer, Fx.Result r, float density) {
         Applied a = touched.get(v);
@@ -676,16 +693,6 @@ public final class CardEngine {
         // UI does, in the parent's coordinates: no conjugation. (1.1.1-1.2.1 conjugated by the
         // card's transform, which applied One UI's side-card scale twice and kept the 3D cube's
         // faces from meeting.)
-        boolean mirror = false;
-        if (applyingCard && v instanceof ViewGroup && exp == 0) {
-            viewMat.getValues(vals);
-            if (vals[6] < -1e-7f) {
-                mirror = true;
-                // Flip about the card's pivot, where One UI's scale is centred, so the two commute.
-                viewMat.preScale(-1f, 1f, v.getPivotX() + v.getTranslationX(), 0f);
-            }
-        }
-        setMirrored(v, a, mirror);
         if (viewMat.isIdentity()) {
             if (a.hasMatrix) {
                 v.setAnimationMatrix(null);
@@ -749,7 +756,7 @@ public final class CardEngine {
         Applied a = touched.remove(v);
         if (a == null) return;
         if (a.hasMatrix) v.setAnimationMatrix(null);
-        setMirrored(v, a, false);
+        unturn(v, a);
         if (a.effectKey != Long.MIN_VALUE) v.setRenderEffect(null);
     }
 
